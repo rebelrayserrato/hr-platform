@@ -1,0 +1,87 @@
+// HR Platform data model.
+//
+// Multi-tenancy model: tenant-per-row. Every tenant-scoped table carries an
+// `organizationId` foreign key. We enforce isolation in two layers:
+//   1. Application: all queries go through a tenant-scoped client (see src/).
+//   2. Database: PostgreSQL Row-Level Security policies (added via migration)
+//      so a leaked/misused connection still cannot cross tenant boundaries.
+// See docs/adr/0003-multi-tenancy-model.md for the rationale.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+/// A customer of the platform (the HR department / company we serve).
+model Organization {
+  id        String   @id @default(cuid())
+  name      String
+  slug      String   @unique
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  memberships Membership[]
+  employees   Employee[]
+
+  @@map("organizations")
+}
+
+/// A login identity. A user may belong to multiple organizations via Membership.
+model User {
+  id        String   @id @default(cuid())
+  email     String   @unique
+  name      String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  memberships Membership[]
+
+  @@map("users")
+}
+
+enum Role {
+  OWNER
+  HR_ADMIN
+  HR_STAFF
+  MANAGER
+  EMPLOYEE
+}
+
+/// Join table binding a User to an Organization with a role (RBAC).
+model Membership {
+  id             String       @id @default(cuid())
+  organizationId String
+  userId         String
+  role           Role         @default(EMPLOYEE)
+  createdAt      DateTime     @default(now())
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  user         User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([organizationId, userId])
+  @@index([userId])
+  @@map("memberships")
+}
+
+/// An employee record owned by an organization. Sensitive HR PII lives here.
+model Employee {
+  id             String   @id @default(cuid())
+  organizationId String
+  firstName      String
+  lastName       String
+  workEmail      String
+  title          String?
+  startDate      DateTime?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@unique([organizationId, workEmail])
+  @@index([organizationId])
+  @@map("employees")
+}
