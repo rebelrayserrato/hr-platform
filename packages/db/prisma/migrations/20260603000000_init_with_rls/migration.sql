@@ -9,16 +9,17 @@
 -- rows.
 
 -- CreateEnum
-CREATE TYPE "Role" AS ENUM ('OWNER', 'HR_ADMIN', 'HR_STAFF', 'MANAGER', 'EMPLOYEE');
+CREATE TYPE "Role" AS ENUM ('ADMIN', 'EMPLOYEE');
 
 -- CreateEnum
-CREATE TYPE "OnboardingTaskStatus" AS ENUM ('PENDING', 'DONE');
+CREATE TYPE "EmploymentStatus" AS ENUM ('ACTIVE', 'TERMINATED');
 
 -- CreateTable
 CREATE TABLE "organizations" (
     "id" TEXT NOT NULL,
     "name" TEXT NOT NULL,
     "slug" TEXT NOT NULL,
+    "retentionDays" INTEGER,
     "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
     "updatedAt" TIMESTAMP(3) NOT NULL,
 
@@ -54,29 +55,14 @@ CREATE TABLE "employees" (
     "firstName" TEXT NOT NULL,
     "lastName" TEXT NOT NULL,
     "workEmail" TEXT NOT NULL,
-    "title" TEXT,
-    "startDate" TIMESTAMP(3),
+    "employmentStatus" "EmploymentStatus" NOT NULL DEFAULT 'ACTIVE',
+    "department" TEXT,
+    "location" TEXT,
+    "jurisdiction" TEXT,
     "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
     "updatedAt" TIMESTAMP(3) NOT NULL,
 
     CONSTRAINT "employees_pkey" PRIMARY KEY ("id")
-);
-
--- CreateTable
-CREATE TABLE "onboarding_tasks" (
-    "id" TEXT NOT NULL,
-    "organizationId" TEXT NOT NULL,
-    "employeeId" TEXT NOT NULL,
-    "title" TEXT NOT NULL,
-    "description" TEXT,
-    "status" "OnboardingTaskStatus" NOT NULL DEFAULT 'PENDING',
-    "position" INTEGER NOT NULL DEFAULT 0,
-    "dueDate" TIMESTAMP(3),
-    "completedAt" TIMESTAMP(3),
-    "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    "updatedAt" TIMESTAMP(3) NOT NULL,
-
-    CONSTRAINT "onboarding_tasks_pkey" PRIMARY KEY ("id")
 );
 
 -- CreateIndex
@@ -97,12 +83,6 @@ CREATE INDEX "employees_organizationId_idx" ON "employees"("organizationId");
 -- CreateIndex
 CREATE UNIQUE INDEX "employees_organizationId_workEmail_key" ON "employees"("organizationId", "workEmail");
 
--- CreateIndex
-CREATE INDEX "onboarding_tasks_organizationId_idx" ON "onboarding_tasks"("organizationId");
-
--- CreateIndex
-CREATE INDEX "onboarding_tasks_employeeId_idx" ON "onboarding_tasks"("employeeId");
-
 -- AddForeignKey
 ALTER TABLE "memberships" ADD CONSTRAINT "memberships_organizationId_fkey" FOREIGN KEY ("organizationId") REFERENCES "organizations"("id") ON DELETE CASCADE ON UPDATE CASCADE;
 
@@ -111,12 +91,6 @@ ALTER TABLE "memberships" ADD CONSTRAINT "memberships_userId_fkey" FOREIGN KEY (
 
 -- AddForeignKey
 ALTER TABLE "employees" ADD CONSTRAINT "employees_organizationId_fkey" FOREIGN KEY ("organizationId") REFERENCES "organizations"("id") ON DELETE CASCADE ON UPDATE CASCADE;
-
--- AddForeignKey
-ALTER TABLE "onboarding_tasks" ADD CONSTRAINT "onboarding_tasks_organizationId_fkey" FOREIGN KEY ("organizationId") REFERENCES "organizations"("id") ON DELETE CASCADE ON UPDATE CASCADE;
-
--- AddForeignKey
-ALTER TABLE "onboarding_tasks" ADD CONSTRAINT "onboarding_tasks_employeeId_fkey" FOREIGN KEY ("employeeId") REFERENCES "employees"("id") ON DELETE CASCADE ON UPDATE CASCADE;
 
 -- ---------------------------------------------------------------------------
 -- Row-Level Security (tenant isolation)
@@ -145,12 +119,5 @@ CREATE POLICY "tenant_isolation" ON "memberships"
 ALTER TABLE "employees" ENABLE ROW LEVEL SECURITY;
 ALTER TABLE "employees" FORCE ROW LEVEL SECURITY;
 CREATE POLICY "tenant_isolation" ON "employees"
-    USING ("organizationId" = current_setting('app.current_org', true))
-    WITH CHECK ("organizationId" = current_setting('app.current_org', true));
-
--- onboarding_tasks
-ALTER TABLE "onboarding_tasks" ENABLE ROW LEVEL SECURITY;
-ALTER TABLE "onboarding_tasks" FORCE ROW LEVEL SECURITY;
-CREATE POLICY "tenant_isolation" ON "onboarding_tasks"
     USING ("organizationId" = current_setting('app.current_org', true))
     WITH CHECK ("organizationId" = current_setting('app.current_org', true));

@@ -1,63 +1,107 @@
-import { signOut } from "@/auth";
-import { requireSession } from "@/lib/session";
+import Link from "next/link";
 
-// Protected route example.
-//
-// Two layers guard this page: the middleware redirects unauthenticated visitors
-// to /signin (edge), and `requireSession()` re-checks server-side. It renders
-// the org context that Auth.js resolved from the user's Membership records at
-// sign-in — the same `activeOrgId` that `getActiveOrgId()` feeds into `withOrg`.
+import { signOut } from "@/auth";
+import { listEmployees } from "@/lib/data";
+import { requireAdmin } from "@/lib/rbac";
+
+import { setStatusAction } from "./actions";
+import { AddEmployeeForm, CsvImportForm } from "./RosterClient";
+
+// Admin roster. RBAC: requireAdmin() redirects non-admins to /me. Tenant data is
+// read on every request — never statically cached.
 export const dynamic = "force-dynamic";
 
 export default async function DashboardPage() {
-  const session = await requireSession();
-  const activeMembership = session.memberships.find(
-    (m) => m.organizationId === session.activeOrgId,
-  );
+  const ctx = await requireAdmin();
+  const employees = await listEmployees(ctx.organizationId);
 
   return (
-    <main style={{ fontFamily: "system-ui, sans-serif", padding: "3rem", maxWidth: 640 }}>
-      <h1>Dashboard</h1>
-      <p>
-        Signed in as <strong>{session.user.email}</strong> (user id{" "}
-        <code>{session.user.id}</code>).
-      </p>
+    <main style={{ fontFamily: "system-ui, sans-serif", padding: "2.5rem", maxWidth: 1000, margin: "0 auto" }}>
+      <header style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline" }}>
+        <div>
+          <h1 style={{ marginBottom: "0.25rem" }}>Employee roster</h1>
+          <p style={{ color: "#4b5563", marginTop: 0 }}>
+            {ctx.membership.organizationName} · signed in as {ctx.email} (admin)
+          </p>
+        </div>
+        <form
+          action={async () => {
+            "use server";
+            await signOut({ redirectTo: "/signin" });
+          }}
+        >
+          <button type="submit">Sign out</button>
+        </form>
+      </header>
 
-      <h2>Active organization</h2>
-      {activeMembership ? (
-        <p>
-          <strong>{activeMembership.organizationName}</strong>{" "}
-          (<code>{activeMembership.organizationSlug}</code>) — role{" "}
-          <strong>{activeMembership.role}</strong>
-        </p>
-      ) : (
-        <p>This user has no organization memberships.</p>
-      )}
+      <section style={{ margin: "1.5rem 0" }}>
+        <h2 style={{ fontSize: "1.1rem" }}>Roster ({employees.length})</h2>
+        {employees.length === 0 ? (
+          <p style={{ color: "#6b7280" }}>No employees yet. Add one or import a CSV below.</p>
+        ) : (
+          <table style={{ borderCollapse: "collapse", width: "100%" }}>
+            <thead>
+              <tr style={{ textAlign: "left", borderBottom: "2px solid #e5e7eb" }}>
+                <th style={{ padding: "0.5rem" }}>Name</th>
+                <th style={{ padding: "0.5rem" }}>Work email</th>
+                <th style={{ padding: "0.5rem" }}>Department</th>
+                <th style={{ padding: "0.5rem" }}>Location</th>
+                <th style={{ padding: "0.5rem" }}>Jurisdiction</th>
+                <th style={{ padding: "0.5rem" }}>Status</th>
+                <th style={{ padding: "0.5rem" }}>Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              {employees.map((e) => {
+                const active = e.employmentStatus === "ACTIVE";
+                return (
+                  <tr key={e.id} style={{ borderBottom: "1px solid #f3f4f6" }}>
+                    <td style={{ padding: "0.5rem" }}>
+                      {e.firstName} {e.lastName}
+                    </td>
+                    <td style={{ padding: "0.5rem" }}>{e.workEmail}</td>
+                    <td style={{ padding: "0.5rem" }}>{e.department ?? "—"}</td>
+                    <td style={{ padding: "0.5rem" }}>{e.location ?? "—"}</td>
+                    <td style={{ padding: "0.5rem" }}>{e.jurisdiction ?? "—"}</td>
+                    <td style={{ padding: "0.5rem" }}>
+                      <span
+                        style={{
+                          fontSize: "0.8rem",
+                          padding: "0.1rem 0.5rem",
+                          borderRadius: 999,
+                          background: active ? "#dcfce7" : "#fee2e2",
+                          color: active ? "#166534" : "#991b1b",
+                        }}
+                      >
+                        {active ? "Active" : "Terminated"}
+                      </span>
+                    </td>
+                    <td style={{ padding: "0.5rem", display: "flex", gap: "0.5rem", alignItems: "center" }}>
+                      <Link href={`/dashboard/employees/${e.id}`}>Edit</Link>
+                      <form action={setStatusAction}>
+                        <input type="hidden" name="employeeId" value={e.id} />
+                        <input
+                          type="hidden"
+                          name="employmentStatus"
+                          value={active ? "TERMINATED" : "ACTIVE"}
+                        />
+                        <button type="submit">
+                          {active ? "Deactivate" : "Reactivate"}
+                        </button>
+                      </form>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        )}
+      </section>
 
-      {session.memberships.length > 1 ? (
-        <>
-          <h2>All memberships</h2>
-          <ul>
-            {session.memberships.map((m) => (
-              <li key={m.organizationId}>
-                {m.organizationName} (<code>{m.organizationSlug}</code>) —{" "}
-                {m.role}
-                {m.organizationId === session.activeOrgId ? " · active" : ""}
-              </li>
-            ))}
-          </ul>
-        </>
-      ) : null}
-
-      <form
-        action={async () => {
-          "use server";
-          await signOut({ redirectTo: "/signin" });
-        }}
-        style={{ marginTop: "2rem" }}
-      >
-        <button type="submit">Sign out</button>
-      </form>
+      <section style={{ display: "grid", gap: "2rem", gridTemplateColumns: "1fr 1fr", alignItems: "start" }}>
+        <AddEmployeeForm />
+        <CsvImportForm />
+      </section>
     </main>
   );
 }

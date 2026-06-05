@@ -7,7 +7,7 @@ import type { NextAuthConfig } from "next-auth";
 // Keep it free of database access and provider implementations: those live in
 // `auth.ts`, which composes this config for the Node runtime (route handler and
 // server-side `auth()`).
-const PROTECTED_PREFIXES = ["/dashboard"];
+const PROTECTED_PREFIXES = ["/dashboard", "/me", "/no-org"];
 
 export const authConfig = {
   pages: {

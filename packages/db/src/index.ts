@@ -26,3 +26,8 @@ export {
   membershipsForUser,
   type UserMembership,
 } from "./auth";
+export {
+  provisionOrganization,
+  type ProvisionOrganizationInput,
+  type ProvisionOrganizationResult,
+} from "./provision";

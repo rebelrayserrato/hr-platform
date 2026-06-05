@@ -10,14 +10,15 @@ BEGIN
 END
 $$;
 
--- Schema + sequence access
-GRANT CONNECT ON DATABASE hr_platform TO hr_app;
+-- Schema + sequence access. CONNECT is granted to PUBLIC by default, so we do
+-- not name the database here — keeps this migration portable across db names
+-- (hr_platform, CI, local dev).
 GRANT USAGE ON SCHEMA public TO hr_app;
 GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO hr_app;
 
 -- Table-level DML grants for all current tenant-scoped tables.
 GRANT SELECT, INSERT, UPDATE, DELETE ON
-  organizations, users, memberships, employees, onboarding_tasks
+  organizations, users, memberships, employees
 TO hr_app;
 
 -- Ensure future sequences/tables are also accessible.

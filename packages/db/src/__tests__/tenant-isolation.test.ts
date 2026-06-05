@@ -1,145 +1,112 @@
 /**
- * Cross-tenant RLS isolation test.
+ * Cross-tenant RLS isolation test (RAYAAAA-13 acceptance: "a user in org A
+ * cannot read or mutate any record in org B").
  *
  * Proves that `withOrg` scopes every query to a single tenant: an employee
- * created in org-A is completely invisible when using an org-B context, even
- * though both rows live in the same table.
+ * created in org-A is invisible — and immutable — from an org-B context, even
+ * though both rows live in the same table. This is the database-layer guarantee
+ * that backs the app-layer RBAC.
  *
- * Uses two separate Prisma clients:
- *   - `adminClient`  — the superuser (hr), used only for seed/teardown.
- *   - `appClient`    — the least-privilege hr_app role. This role is NOT a
- *                      superuser, so PostgreSQL enforces RLS against it. This
- *                      is the same setup as production.
- *
- * Requires DATABASE_URL (superuser) and APP_DATABASE_URL (app role) env vars.
- * The test is skipped when DATABASE_URL is unset.
+ * Requires a real PostgreSQL instance (DATABASE_URL env var) whose connection
+ * role is NOT a superuser and does NOT have BYPASSRLS — otherwise RLS is skipped
+ * and the test would be meaningless. The test is skipped when DATABASE_URL is
+ * unset so CI can opt in explicitly.
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-import { PrismaClient } from "@prisma/client";
-import { prisma, withOrg } from "../index";
-
-// ---------------------------------------------------------------------------
-// App-role client factory
-// ---------------------------------------------------------------------------
-
-function makeAppClient(): PrismaClient {
-  const appUrl =
-    process.env.APP_DATABASE_URL ??
-    // Default: same host as DATABASE_URL but with hr_app credentials.
-    (process.env.DATABASE_URL ?? "").replace(
-      /\/\/[^@]+@/,
-      "//hr_app:hr_app@",
-    );
-  return new PrismaClient({ datasources: { db: { url: appUrl } } });
-}
-
-/**
- * Run `fn` inside a transaction that first sets `app.current_org` to
- * `organizationId` (mirrors the production `withOrg` wrapper, but uses the
- * given client so we can test with the app role).
- */
-async function withOrgOnClient<T>(
-  client: PrismaClient,
-  organizationId: string,
-  fn: (tx: Parameters<Parameters<PrismaClient["$transaction"]>[0]>[0]) => Promise<T>,
-): Promise<T> {
-  return client.$transaction(async (tx) => {
-    await tx.$executeRaw`SELECT set_config('app.current_org', ${organizationId}, true)`;
-    return fn(tx);
-  });
-}
-
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
+import { prisma, provisionOrganization, withOrg } from "../index";
 
 function uniqueSlug(prefix: string) {
   return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 }
 
-// ---------------------------------------------------------------------------
-// Suite
-// ---------------------------------------------------------------------------
+const hasDb = !!process.env.DATABASE_URL;
 
-describe("tenant RLS isolation", () => {
+describe.skipIf(!hasDb)("tenant RLS isolation", () => {
   let orgAId: string;
   let orgBId: string;
-  let appClient: PrismaClient;
 
   beforeAll(async () => {
-    if (!process.env.DATABASE_URL) return;
-
-    appClient = makeAppClient();
-
-    // Seed orgs via the superuser client (bypasses RLS — allowed for seeding).
-    const orgA = await prisma.organization.create({
-      data: { name: "Org Alpha", slug: uniqueSlug("alpha") },
+    // Provision two independent tenants through the sanctioned path (org
+    // creation sets app.current_org to the new id so RLS admits the insert).
+    const a = await provisionOrganization({
+      organizationName: "Org Alpha",
+      organizationSlug: uniqueSlug("alpha"),
+      adminEmail: `admin-${uniqueSlug("a")}@example.com`,
     });
-    const orgB = await prisma.organization.create({
-      data: { name: "Org Beta", slug: uniqueSlug("beta") },
+    const b = await provisionOrganization({
+      organizationName: "Org Beta",
+      organizationSlug: uniqueSlug("beta"),
+      adminEmail: `admin-${uniqueSlug("b")}@example.com`,
     });
-    orgAId = orgA.id;
-    orgBId = orgB.id;
+    orgAId = a.organizationId;
+    orgBId = b.organizationId;
   });
 
   afterAll(async () => {
-    if (!orgAId || !orgBId) return;
-    await prisma.organization.deleteMany({
-      where: { id: { in: [orgAId, orgBId] } },
-    });
+    // Raw deleteMany would be blocked by RLS; delete each org within its scope.
+    for (const id of [orgAId, orgBId].filter(Boolean)) {
+      await withOrg(id, (db) => db.organization.deleteMany({ where: { id } }));
+    }
     await prisma.$disconnect();
-    await appClient?.$disconnect();
   });
 
-  it("employee created in org-A is invisible from org-B context", async () => {
-    if (!process.env.DATABASE_URL) {
-      console.warn("DATABASE_URL not set — skipping tenant isolation test");
-      return;
-    }
-
-    // Create an employee inside org-A's tenant scope using the app role.
-    await withOrgOnClient(appClient, orgAId, (tx) =>
-      tx.employee.create({
+  it("an employee created in org-A is invisible from org-B", async () => {
+    await withOrg(orgAId, (db) =>
+      db.employee.create({
         data: {
           organizationId: orgAId,
           firstName: "Alice",
           lastName: "Alpha",
-          workEmail: `alice@${uniqueSlug("example")}.com`,
+          workEmail: `alice@${uniqueSlug("ex")}.com`,
         },
       }),
     );
 
-    // Read employees through org-B's tenant scope — RLS must return empty.
-    const visibleFromOrgB = await withOrgOnClient(appClient, orgBId, (tx) =>
-      tx.employee.findMany(),
-    );
-
-    expect(visibleFromOrgB).toHaveLength(0);
+    const visibleFromB = await withOrg(orgBId, (db) => db.employee.findMany());
+    expect(visibleFromB).toHaveLength(0);
   });
 
-  it("org-A context cannot read org-B employees", async () => {
-    if (!process.env.DATABASE_URL) return;
-
-    // Seed an employee in org-B.
-    await withOrgOnClient(appClient, orgBId, (tx) =>
-      tx.employee.create({
+  it("org-A only ever sees its own employees", async () => {
+    await withOrg(orgBId, (db) =>
+      db.employee.create({
         data: {
           organizationId: orgBId,
           firstName: "Bob",
           lastName: "Beta",
-          workEmail: `bob@${uniqueSlug("example")}.com`,
+          workEmail: `bob@${uniqueSlug("ex")}.com`,
         },
       }),
     );
 
-    // Confirm org-A only sees its own employee (Alice), not Bob.
-    const fromOrgA = await withOrgOnClient(appClient, orgAId, (tx) =>
-      tx.employee.findMany(),
-    );
-    const names = fromOrgA.map((e) => e.firstName);
+    const fromA = await withOrg(orgAId, (db) => db.employee.findMany());
+    const names = fromA.map((e) => e.firstName);
     expect(names).toContain("Alice");
     expect(names).not.toContain("Bob");
+  });
+
+  it("org-A cannot mutate an org-B employee", async () => {
+    // Find Bob's id from within org-B's own scope...
+    const [bob] = await withOrg(orgBId, (db) =>
+      db.employee.findMany({ where: { firstName: "Bob" } }),
+    );
+    if (!bob) throw new Error("expected Bob to exist in org-B");
+
+    // ...then attempt to update it from org-A. RLS makes the row invisible, so
+    // the update matches zero rows (it does not throw, it simply affects none).
+    const result = await withOrg(orgAId, (db) =>
+      db.employee.updateMany({
+        where: { id: bob.id },
+        data: { lastName: "Hacked" },
+      }),
+    );
+    expect(result.count).toBe(0);
+
+    // Confirm Bob is untouched in org-B.
+    const [stillBob] = await withOrg(orgBId, (db) =>
+      db.employee.findMany({ where: { id: bob.id } }),
+    );
+    expect(stillBob?.lastName).toBe("Beta");
   });
 
   it("withOrg rejects an invalid organizationId", () => {

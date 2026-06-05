@@ -73,7 +73,10 @@ const nextAuth: NextAuthResult = NextAuth({
   },
 });
 
-export const handlers = nextAuth.handlers;
-export const auth = nextAuth.auth;
-export const signIn = nextAuth.signIn;
-export const signOut = nextAuth.signOut;
+// Each export is annotated via NextAuthResult["..."]; without the explicit type
+// tsc tries to name next-auth's internal lib types by relative path (TS2742),
+// which is not portable across the workspace.
+export const handlers: NextAuthResult["handlers"] = nextAuth.handlers;
+export const auth: NextAuthResult["auth"] = nextAuth.auth;
+export const signIn: NextAuthResult["signIn"] = nextAuth.signIn;
+export const signOut: NextAuthResult["signOut"] = nextAuth.signOut;
