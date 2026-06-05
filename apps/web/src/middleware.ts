@@ -2,11 +2,13 @@
 // edge-safe `authConfig` (no Prisma) purely to read the session cookie and run
 // the `authorized` callback, which redirects unauthenticated users away from
 // protected routes to the sign-in page.
-import NextAuth from "next-auth";
+import NextAuth, { type NextAuthResult } from "next-auth";
 
 import { authConfig } from "./auth.config";
 
-export const { auth: middleware } = NextAuth(authConfig);
+// Annotate to keep the inferred type portable (see note in auth.ts re: TS2742).
+const nextAuth: NextAuthResult = NextAuth(authConfig);
+export const middleware = nextAuth.auth;
 
 export const config = {
   // Run on everything except Next internals, the auth API, and static assets.

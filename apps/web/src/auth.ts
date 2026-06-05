@@ -1,5 +1,5 @@
 import { findUserByEmail, membershipsForUser } from "@hr/db";
-import NextAuth from "next-auth";
+import NextAuth, { type NextAuthResult } from "next-auth";
 import Credentials from "next-auth/providers/credentials";
 
 import { authConfig } from "./auth.config";
@@ -25,7 +25,9 @@ function devLoginEnabled(): boolean {
   );
 }
 
-export const { handlers, auth, signIn, signOut } = NextAuth({
+// `NextAuthResult` annotations are required: without them tsc infers a return
+// type that names an internal `next-auth/lib` path, which isn't portable (TS2742).
+const nextAuth: NextAuthResult = NextAuth({
   ...authConfig,
   session: { strategy: "jwt" },
   providers: [
@@ -70,3 +72,8 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
     },
   },
 });
+
+export const handlers = nextAuth.handlers;
+export const auth = nextAuth.auth;
+export const signIn = nextAuth.signIn;
+export const signOut = nextAuth.signOut;
