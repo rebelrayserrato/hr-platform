@@ -20,3 +20,9 @@ if (process.env.NODE_ENV !== "production") {
 }
 
 export * from "@prisma/client";
+export { withOrg, type TenantClient } from "./tenant";
+export {
+  findUserByEmail,
+  membershipsForUser,
+  type UserMembership,
+} from "./auth";

@@ -24,8 +24,9 @@ model Organization {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  memberships Membership[]
-  employees   Employee[]
+  memberships     Membership[]
+  employees       Employee[]
+  onboardingTasks OnboardingTask[]
 
   @@map("organizations")
 }
@@ -67,21 +68,59 @@ model Membership {
   @@map("memberships")
 }
 
+enum EmployeeStatus {
+  /// New hire with an open onboarding checklist (the default for v0).
+  ONBOARDING
+  /// Onboarding checklist fully complete.
+  ACTIVE
+}
+
 /// An employee record owned by an organization. Sensitive HR PII lives here.
 model Employee {
-  id             String   @id @default(cuid())
+  id             String         @id @default(cuid())
   organizationId String
   firstName      String
   lastName       String
   workEmail      String
   title          String?
   startDate      DateTime?
-  createdAt      DateTime @default(now())
-  updatedAt      DateTime @updatedAt
+  /// Lifecycle state. Flips to ACTIVE when the onboarding checklist hits 100%.
+  status         EmployeeStatus @default(ONBOARDING)
+  createdAt      DateTime       @default(now())
+  updatedAt      DateTime       @updatedAt
 
-  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  organization    Organization     @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  onboardingTasks OnboardingTask[]
 
   @@unique([organizationId, workEmail])
   @@index([organizationId])
   @@map("employees")
+}
+
+enum OnboardingTaskStatus {
+  PENDING
+  DONE
+}
+
+/// A single item on an employee's onboarding checklist. Tenant-scoped.
+model OnboardingTask {
+  id             String               @id @default(cuid())
+  organizationId String
+  employeeId     String
+  title          String
+  description    String?
+  status         OnboardingTaskStatus @default(PENDING)
+  /// Display/sort order within an employee's checklist.
+  position       Int                  @default(0)
+  dueDate        DateTime?
+  completedAt    DateTime?
+  createdAt      DateTime             @default(now())
+  updatedAt      DateTime             @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  employee     Employee     @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId])
+  @@index([employeeId])
+  @@map("onboarding_tasks")
 }
