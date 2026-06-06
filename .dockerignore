@@ -1,0 +1,14 @@
+# Keep the Docker build context small and free of secrets.
+**/node_modules
+**/.next
+**/.turbo
+.git
+.github
+**/*.log
+**/.env
+**/.env.*
+!**/.env.example
+docs
+README.md
+docker-compose*.yml
+Caddyfile
