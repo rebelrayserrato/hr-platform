@@ -14,6 +14,7 @@
 import { randomUUID } from "node:crypto";
 
 import { prisma } from "./index";
+import { hashPassword } from "./password";
 
 export interface ProvisionOrganizationInput {
   organizationName: string;
@@ -21,6 +22,12 @@ export interface ProvisionOrganizationInput {
   organizationSlug: string;
   adminEmail: string;
   adminName?: string | null;
+  /**
+   * Optional plaintext password for the first admin. When provided it is
+   * scrypt-hashed before storage so the admin can sign in via the production
+   * credential provider. Omit for IdP/SSO-only or invite-later flows.
+   */
+  adminPassword?: string | null;
 }
 
 export interface ProvisionOrganizationResult {
@@ -33,12 +40,18 @@ export interface ProvisionOrganizationResult {
  * `User` is a global identity (upserted by email), bound to the new org by an
  * ADMIN `Membership`. Returns the new ids so a caller can sign the admin in.
  */
-export function provisionOrganization(
+export async function provisionOrganization(
   input: ProvisionOrganizationInput,
 ): Promise<ProvisionOrganizationResult> {
   // Pre-generate the id so we can scope the transaction to it before inserting.
   // randomUUID() is id-shaped ([A-Za-z0-9-]) and passes the @hr/db id guards.
   const organizationId = randomUUID();
+
+  // Hash outside the transaction — scrypt is CPU-bound and there is no reason to
+  // hold the row locks while it runs.
+  const passwordHash = input.adminPassword
+    ? await hashPassword(input.adminPassword)
+    : null;
 
   return prisma.$transaction(async (tx) => {
     // SET LOCAL semantics (transaction-scoped). Lets RLS admit this org's rows.
@@ -53,11 +66,17 @@ export function provisionOrganization(
     });
 
     // `users` is a global identity table (no RLS): upsert so re-using an email
-    // across orgs reuses the same login identity.
+    // across orgs reuses the same login identity. We only set the password on
+    // first creation — re-provisioning an existing identity must never clobber
+    // the password it already authenticates with.
     const user = await tx.user.upsert({
       where: { email: input.adminEmail },
       update: {},
-      create: { email: input.adminEmail, name: input.adminName ?? null },
+      create: {
+        email: input.adminEmail,
+        name: input.adminName ?? null,
+        passwordHash,
+      },
     });
 
     await tx.membership.create({

@@ -47,7 +47,16 @@ export type UpdateEmployeeInput = z.infer<typeof updateEmployeeSchema>;
 export const csvEmployeeRowSchema = createEmployeeSchema;
 export type CsvEmployeeRow = z.infer<typeof csvEmployeeRowSchema>;
 
-// Create a new organization + its first admin (the sign-up flow).
+// Shared password field: 8-char minimum sanity bound (not a strength policy),
+// 200-char cap to bound per-attempt hashing work. Reused by sign-up and login.
+const passwordField = z
+  .string()
+  .min(8, "Password must be at least 8 characters")
+  .max(200);
+
+// Create a new organization + its first admin (the sign-up flow). The admin sets
+// a password here so they can authenticate via the production credential
+// provider (RAYAAAA-37) — there is no other path to a first credential.
 export const createOrgSchema = z.object({
   organizationName: z
     .string()
@@ -61,6 +70,7 @@ export const createOrgSchema = z.object({
     .email("Valid admin email required")
     .max(320),
   adminName: optionalText(160),
+  adminPassword: passwordField,
 });
 export type CreateOrgInput = z.infer<typeof createOrgSchema>;
 
@@ -70,3 +80,12 @@ export const devLoginSchema = z.object({
   email: z.string().trim().toLowerCase().email("Valid email required").max(320),
 });
 export type DevLoginInput = z.infer<typeof devLoginSchema>;
+
+// Production credential login (email + password). Backs the `password` Auth.js
+// provider in apps/web/src/auth.ts. Uses the shared `passwordField` bounds; the
+// scrypt cost itself lives in @hr/db.
+export const credentialsLoginSchema = z.object({
+  email: z.string().trim().toLowerCase().email("Valid email required").max(320),
+  password: passwordField,
+});
+export type CredentialsLoginInput = z.infer<typeof credentialsLoginSchema>;

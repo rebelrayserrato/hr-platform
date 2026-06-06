@@ -10,6 +10,8 @@
 // pass. Re-running is safe (idempotent upserts).
 import { PrismaClient } from "@prisma/client";
 
+import { hashPassword } from "../src/password";
+
 const prisma = new PrismaClient();
 
 // Stable ids so the demo org/users survive re-seeds and the printed DEMO_ORG_ID
@@ -19,8 +21,13 @@ const ADMIN_USER_ID = "demo_admin_seed";
 const ADMIN_EMAIL = "admin@demo.test";
 const EMPLOYEE_USER_ID = "demo_employee_seed";
 const EMPLOYEE_EMAIL = "casey@demo.test";
+// Local-only demo password so the production `password` provider is testable
+// without dev-login. NOT a secret — these accounts only exist on dev databases.
+const DEMO_PASSWORD = "demo-password-123";
 
 async function main() {
+  const passwordHash = await hashPassword(DEMO_PASSWORD);
+
   await prisma.$transaction(async (tx) => {
     // Bind the tenant for this transaction so RLS WITH CHECK passes on insert.
     await tx.$executeRaw`SELECT set_config('app.current_org', ${DEMO_ORG_ID}, true)`;
@@ -34,13 +41,23 @@ async function main() {
     // `users` is the global identity table (no RLS).
     await tx.user.upsert({
       where: { id: ADMIN_USER_ID },
-      update: {},
-      create: { id: ADMIN_USER_ID, email: ADMIN_EMAIL, name: "Demo Admin" },
+      update: { passwordHash },
+      create: {
+        id: ADMIN_USER_ID,
+        email: ADMIN_EMAIL,
+        name: "Demo Admin",
+        passwordHash,
+      },
     });
     await tx.user.upsert({
       where: { id: EMPLOYEE_USER_ID },
-      update: {},
-      create: { id: EMPLOYEE_USER_ID, email: EMPLOYEE_EMAIL, name: "Casey Employee" },
+      update: { passwordHash },
+      create: {
+        id: EMPLOYEE_USER_ID,
+        email: EMPLOYEE_EMAIL,
+        name: "Casey Employee",
+        passwordHash,
+      },
     });
 
     await tx.membership.upsert({
@@ -85,9 +102,10 @@ async function main() {
 
   console.log("Seeded demo tenant.");
   console.log(`  Add this to your .env:  DEMO_ORG_ID="${DEMO_ORG_ID}"`);
-  console.log(`  Dev-login (AUTH_DEV_LOGIN=true):`);
-  console.log(`    admin    → ${ADMIN_EMAIL}`);
-  console.log(`    employee → ${EMPLOYEE_EMAIL}`);
+  console.log(`  Password login (production provider, all envs):`);
+  console.log(`    admin    → ${ADMIN_EMAIL} / ${DEMO_PASSWORD}`);
+  console.log(`    employee → ${EMPLOYEE_EMAIL} / ${DEMO_PASSWORD}`);
+  console.log(`  Dev-login (email only, AUTH_DEV_LOGIN=true, non-prod): same emails.`);
 }
 
 main()

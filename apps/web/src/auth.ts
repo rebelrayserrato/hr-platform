@@ -1,9 +1,13 @@
-import { findUserByEmail, membershipsForUser } from "@hr/db";
+import {
+  findUserByEmail,
+  membershipsForUser,
+  verifyUserPassword,
+} from "@hr/db";
 import NextAuth, { type NextAuthResult } from "next-auth";
 import Credentials from "next-auth/providers/credentials";
 
 import { authConfig } from "./auth.config";
-import { devLoginSchema } from "./lib/validation";
+import { credentialsLoginSchema, devLoginSchema } from "./lib/validation";
 
 // Full Auth.js setup for the Node runtime (route handler + server `auth()`).
 //
@@ -11,11 +15,15 @@ import { devLoginSchema } from "./lib/validation";
 // a signed token, so we add no Auth.js database tables and the tenant RLS
 // migrations stay the source of truth for the schema. The upgrade path to an
 // enterprise IdP (WorkOS/Clerk for SSO/SAML, per ADR-0002) replaces the
-// provider below without touching the session/callback wiring.
+// providers below without touching the session/callback wiring.
 //
-// SECURITY: the only provider today is a DEV-ONLY email login (no password),
-// guarded by `devLoginEnabled()`. It refuses to run in production. Add a real
-// provider (hashed-password Credentials or OAuth/SSO) before any non-local use.
+// Providers (RAYAAAA-37):
+//   - `password`: the production path. Email + password verified against a
+//     scrypt hash in @hr/db (`verifyUserPassword`). No plaintext is ever stored
+//     and the hash never leaves the db package. Works in every environment.
+//   - `dev-login`: a DEV-ONLY email-only convenience login, gated by
+//     `devLoginEnabled()` so it refuses to run in production. Excluded from the
+//     provider list entirely outside local dev so it cannot be probed.
 
 /** Dev email-only login is allowed only outside production and behind a flag. */
 function devLoginEnabled(): boolean {
@@ -25,29 +33,50 @@ function devLoginEnabled(): boolean {
   );
 }
 
+const passwordProvider = Credentials({
+  id: "password",
+  name: "Email and password",
+  credentials: {
+    email: { label: "Email", type: "email" },
+    password: { label: "Password", type: "password" },
+  },
+  async authorize(credentials) {
+    const parsed = credentialsLoginSchema.safeParse(credentials);
+    if (!parsed.success) return null;
+    // verifyUserPassword performs a constant-work scrypt check even when the
+    // email is unknown, so a wrong email and a wrong password are timing-alike.
+    return verifyUserPassword(parsed.data.email, parsed.data.password);
+  },
+});
+
+const devLoginProvider = Credentials({
+  id: "dev-login",
+  name: "Dev login (email only)",
+  credentials: {
+    email: { label: "Email", type: "email" },
+  },
+  async authorize(credentials) {
+    if (!devLoginEnabled()) return null;
+    const parsed = devLoginSchema.safeParse(credentials);
+    if (!parsed.success) return null;
+
+    const user = await findUserByEmail(parsed.data.email);
+    if (!user) return null;
+    return { id: user.id, email: user.email, name: user.name };
+  },
+});
+
 // `NextAuthResult` annotations are required: without them tsc infers a return
 // type that names an internal `next-auth/lib` path, which isn't portable (TS2742).
 const nextAuth: NextAuthResult = NextAuth({
   ...authConfig,
   session: { strategy: "jwt" },
-  providers: [
-    Credentials({
-      id: "dev-login",
-      name: "Dev login (email only)",
-      credentials: {
-        email: { label: "Email", type: "email" },
-      },
-      async authorize(credentials) {
-        if (!devLoginEnabled()) return null;
-        const parsed = devLoginSchema.safeParse(credentials);
-        if (!parsed.success) return null;
-
-        const user = await findUserByEmail(parsed.data.email);
-        if (!user) return null;
-        return { id: user.id, email: user.email, name: user.name };
-      },
-    }),
-  ],
+  // The production credential provider is always present; dev-login is only
+  // registered outside production (and behind its flag) so it is not reachable
+  // at all in a prod build.
+  providers: devLoginEnabled()
+    ? [passwordProvider, devLoginProvider]
+    : [passwordProvider],
   callbacks: {
     ...authConfig.callbacks,
     // Runs with `user` set only at sign-in; that is the one place we hit the DB.

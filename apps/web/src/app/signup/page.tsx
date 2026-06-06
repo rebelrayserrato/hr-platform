@@ -24,6 +24,7 @@ export default async function SignUpPage({
       organizationName: formData.get("organizationName"),
       adminEmail: formData.get("adminEmail"),
       adminName: formData.get("adminName") ?? "",
+      adminPassword: formData.get("adminPassword"),
     });
     if (!parsed.success) redirect("/signup?error=invalid");
 
@@ -41,6 +42,7 @@ export default async function SignUpPage({
         organizationSlug: `${slug}-${Date.now().toString(36)}`,
         adminEmail: parsed.data.adminEmail,
         adminName: parsed.data.adminName ?? null,
+        adminPassword: parsed.data.adminPassword,
       });
     } catch {
       redirect("/signup?error=failed");
@@ -69,6 +71,17 @@ export default async function SignUpPage({
         <label style={{ display: "grid", gap: "0.25rem" }}>
           Admin email
           <input name="adminEmail" type="email" required autoComplete="email" />
+        </label>
+        <label style={{ display: "grid", gap: "0.25rem" }}>
+          Password
+          <input
+            name="adminPassword"
+            type="password"
+            required
+            minLength={8}
+            maxLength={200}
+            autoComplete="new-password"
+          />
         </label>
         <label style={{ display: "grid", gap: "0.25rem" }}>
           Your name (optional)

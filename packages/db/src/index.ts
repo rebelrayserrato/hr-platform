@@ -24,8 +24,12 @@ export { withOrg, type TenantClient } from "./tenant";
 export {
   findUserByEmail,
   membershipsForUser,
+  verifyUserPassword,
+  setUserPassword,
   type UserMembership,
+  type AuthIdentity,
 } from "./auth";
+export { hashPassword, verifyPassword } from "./password";
 export {
   provisionOrganization,
   type ProvisionOrganizationInput,

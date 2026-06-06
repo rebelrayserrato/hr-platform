@@ -43,6 +43,11 @@ model User {
   id        String   @id @default(cuid())
   email     String   @unique
   name      String?
+  /// scrypt hash of the user's password (see @hr/db `password.ts`). Never a
+  /// plaintext password. Nullable: users provisioned before setting a password,
+  /// or who authenticate via a future IdP/SSO, have none. The credential
+  /// provider rejects login when this is null.
+  passwordHash String?
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
