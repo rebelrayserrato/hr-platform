@@ -24,14 +24,17 @@ export default async function DashboardPage() {
             {ctx.membership.organizationName} · signed in as {ctx.email} (admin)
           </p>
         </div>
-        <form
-          action={async () => {
-            "use server";
-            await signOut({ redirectTo: "/signin" });
-          }}
-        >
-          <button type="submit">Sign out</button>
-        </form>
+        <div style={{ display: "flex", gap: "1rem", alignItems: "center" }}>
+          <Link href="/dashboard/policies">Policies</Link>
+          <form
+            action={async () => {
+              "use server";
+              await signOut({ redirectTo: "/signin" });
+            }}
+          >
+            <button type="submit">Sign out</button>
+          </form>
+        </div>
       </header>
 
       <section style={{ margin: "1.5rem 0" }}>

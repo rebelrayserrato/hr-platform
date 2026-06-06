@@ -22,9 +22,9 @@ datasource db {
 
 /// A customer of the platform (the HR department / company we serve).
 model Organization {
-  id        String @id @default(cuid())
-  name      String
-  slug      String @unique
+  id            String   @id @default(cuid())
+  name          String
+  slug          String   @unique
   /// Retention seam (built out in backlog #8): when set, employee/audit data
   /// older than this many days becomes eligible for purge. Null = retain
   /// indefinitely. No enforcement job exists yet; this is the schema seam only.
@@ -32,24 +32,27 @@ model Organization {
   createdAt     DateTime @default(now())
   updatedAt     DateTime @updatedAt
 
-  memberships Membership[]
-  employees   Employee[]
+  memberships    Membership[]
+  employees      Employee[]
+  policies       Policy[]
+  policyVersions PolicyVersion[]
+  assignments    Assignment[]
 
   @@map("organizations")
 }
 
 /// A login identity. A user may belong to multiple organizations via Membership.
 model User {
-  id        String   @id @default(cuid())
-  email     String   @unique
-  name      String?
+  id           String   @id @default(cuid())
+  email        String   @unique
+  name         String?
   /// scrypt hash of the user's password (see @hr/db `password.ts`). Never a
   /// plaintext password. Nullable: users provisioned before setting a password,
   /// or who authenticate via a future IdP/SSO, have none. The credential
   /// provider rejects login when this is null.
   passwordHash String?
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
 
   memberships Membership[]
 
@@ -110,4 +113,100 @@ model Employee {
   @@unique([organizationId, workEmail])
   @@index([organizationId])
   @@map("employees")
+}
+
+// ---------------------------------------------------------------------------
+// Policy versioning (RAYAAAA-14)
+// ---------------------------------------------------------------------------
+// A `Policy` is a named, mutable container. The substance lives in
+// `PolicyVersion` rows, which are APPEND-ONLY: once written they are never
+// updated or deleted. Immutability is the audit basis — a downstream
+// acknowledgement is only defensible if the exact text the employee saw cannot
+// later change. The data layer never exposes an update/delete of a version, and
+// the migration installs a DB trigger that raises on any UPDATE/DELETE of
+// policy_versions, so the guarantee holds even against a raw client.
+
+/// How a published version carries its content. Exactly one storage column is
+/// populated per version (PDF -> pdfData/pdfFilename; RICH_TEXT -> body).
+enum PolicyContentType {
+  PDF
+  RICH_TEXT
+}
+
+/// Who an `Assignment` targets. ALL = the whole active roster; DEPARTMENT /
+/// LOCATION = employees whose matching field equals the assignment's value.
+enum AudienceType {
+  ALL
+  DEPARTMENT
+  LOCATION
+}
+
+/// A named policy container, owned by an organization. Holds zero or more
+/// immutable versions; the container's name may change but versions never do.
+model Policy {
+  id             String   @id @default(cuid())
+  organizationId String
+  name           String
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  organization Organization    @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  versions     PolicyVersion[]
+
+  @@unique([organizationId, name])
+  @@index([organizationId])
+  @@map("policies")
+}
+
+/// One immutable, published revision of a policy. Created by publishing; never
+/// mutated. `versionNumber` is monotonic within a policy (1, 2, 3 …). A
+/// correction is a new version, not an edit. See the append-only trigger in the
+/// migration.
+model PolicyVersion {
+  id             String            @id @default(cuid())
+  organizationId String
+  policyId       String
+  versionNumber  Int
+  contentType    PolicyContentType
+  /// Rich-text body when contentType = RICH_TEXT; null for PDF.
+  body           String?
+  /// Raw PDF bytes when contentType = PDF; null for rich text.
+  pdfData        Bytes?
+  /// Original filename for an uploaded PDF (display only).
+  pdfFilename    String?
+  effectiveDate  DateTime
+  publishedAt    DateTime          @default(now())
+  /// Email of the admin who published this version (audit trail).
+  publishedBy    String?
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  policy       Policy       @relation(fields: [policyId], references: [id], onDelete: Cascade)
+  assignments  Assignment[]
+
+  @@unique([policyId, versionNumber])
+  @@index([organizationId])
+  @@index([policyId])
+  @@map("policy_versions")
+}
+
+/// Targets a specific `PolicyVersion` at an audience. Resolution always runs
+/// against the caller's own roster via the tenant-scoped client, so targeting
+/// can never reach across orgs.
+model Assignment {
+  id              String       @id @default(cuid())
+  organizationId  String
+  policyVersionId String
+  audienceType    AudienceType
+  /// Department or location value for DEPARTMENT/LOCATION; null for ALL.
+  audienceValue   String?
+  createdAt       DateTime     @default(now())
+  /// Email of the admin who created the assignment (audit trail).
+  createdBy       String?
+
+  organization  Organization  @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  policyVersion PolicyVersion @relation(fields: [policyVersionId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId])
+  @@index([policyVersionId])
+  @@map("assignments")
 }

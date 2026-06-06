@@ -89,3 +89,81 @@ export const credentialsLoginSchema = z.object({
   password: passwordField,
 });
 export type CredentialsLoginInput = z.infer<typeof credentialsLoginSchema>;
+
+// --- Policy versioning (RAYAAAA-14) ----------------------------------------
+// A published version carries content as EITHER rich text (`body`) OR an
+// uploaded PDF (`pdfBase64` + `pdfFilename`), selected by `contentType`. The
+// action layer turns an uploaded File into base64 before validation so the
+// schema stays a pure, shareable contract.
+
+export const policyContentTypeSchema = z.enum(["PDF", "RICH_TEXT"]);
+export type PolicyContentType = z.infer<typeof policyContentTypeSchema>;
+
+export const audienceTypeSchema = z.enum(["ALL", "DEPARTMENT", "LOCATION"]);
+export type AudienceTypeInput = z.infer<typeof audienceTypeSchema>;
+
+const policyNameField = z
+  .string()
+  .trim()
+  .min(1, "Policy name is required")
+  .max(200);
+
+// Bound rich-text size and PDF payload to keep a single publish request and its
+// row a sane size (PDF is base64, ~33% larger than the binary).
+const RICH_TEXT_MAX = 500_000;
+const PDF_BASE64_MAX = 14_000_000; // ~10 MiB of binary PDF.
+
+// Fields common to creating a policy's first version and publishing a new one.
+const versionContentShape = {
+  contentType: policyContentTypeSchema,
+  body: optionalText(RICH_TEXT_MAX),
+  pdfBase64: z.string().max(PDF_BASE64_MAX).optional(),
+  pdfFilename: optionalText(255),
+  effectiveDate: z.coerce.date({
+    errorMap: () => ({ message: "Valid effective date required" }),
+  }),
+};
+
+// Exactly one content channel must be populated, matching `contentType`.
+const refineVersionContent = (
+  val: { contentType: PolicyContentType; body?: string; pdfBase64?: string; pdfFilename?: string },
+  ctx: z.RefinementCtx,
+) => {
+  if (val.contentType === "RICH_TEXT") {
+    if (!val.body) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["body"], message: "Policy text is required" });
+    }
+  } else if (!val.pdfBase64) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["pdf"], message: "A PDF file is required" });
+  }
+};
+
+// Create a policy AND publish its first version in one step.
+export const createPolicySchema = z
+  .object({ name: policyNameField, ...versionContentShape })
+  .superRefine(refineVersionContent);
+export type CreatePolicyInput = z.infer<typeof createPolicySchema>;
+
+// Publish a new version of an existing policy.
+export const publishVersionSchema = z
+  .object(versionContentShape)
+  .superRefine(refineVersionContent);
+export type PublishVersionInput = z.infer<typeof publishVersionSchema>;
+
+// Target a version at an audience. A department/location value is required
+// unless the audience is everyone.
+export const createAssignmentSchema = z
+  .object({
+    audienceType: audienceTypeSchema,
+    audienceValue: optionalText(120),
+  })
+  .superRefine((val, ctx) => {
+    if (val.audienceType !== "ALL" && !val.audienceValue) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["audienceValue"],
+        message: "Choose a department or location to target",
+      });
+    }
+  });
+export type CreateAssignmentInput = z.infer<typeof createAssignmentSchema>;
