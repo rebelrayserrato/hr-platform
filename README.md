@@ -52,6 +52,22 @@ npm run dev                 # web app at http://localhost:3000
 
 Health check: `GET http://localhost:3000/api/health` → `{ "status": "ok" }`.
 
+## Employee Onboarding Tracker (RAYAAAA-4)
+
+An admin product slice at **`/dashboard/onboarding`** (sign in as an admin; the
+seed prints credentials). Each employee on the roster gets a 6-item onboarding
+checklist (seeded on first view); toggling tasks updates a live progress %, and
+the employee's onboarding state flips to **Active** at 100% (and back if a task
+re-opens).
+
+Design note: onboarding is **additive** to the canonical roster
+([ADR 0003](docs/adr/0003-multi-tenancy-model.md), RAYAAAA-13). It adds an
+`onboarding_tasks` table (tenant-scoped, with RLS) but **no field on
+`Employee`** — "onboarding complete" is *derived* from checklist progress
+([`apps/web/src/lib/onboarding.ts`](apps/web/src/lib/onboarding.ts)), so it stays
+orthogonal to `employmentStatus` (ACTIVE/TERMINATED) and respects the
+PII-minimization gate on the employee record.
+
 ## Common scripts (run from the repo root)
 
 | Command              | What it does                                  |

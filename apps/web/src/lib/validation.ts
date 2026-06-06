@@ -90,6 +90,13 @@ export const credentialsLoginSchema = z.object({
 });
 export type CredentialsLoginInput = z.infer<typeof credentialsLoginSchema>;
 
+// --- Onboarding tracker (RAYAAAA-4) ----------------------------------------
+// The only mutable input is a checklist task's status.
+export const updateTaskSchema = z.object({
+  status: z.enum(["PENDING", "DONE"]),
+});
+export type UpdateTaskInput = z.infer<typeof updateTaskSchema>;
+
 // --- Policy versioning (RAYAAAA-14) ----------------------------------------
 // A published version carries content as EITHER rich text (`body`) OR an
 // uploaded PDF (`pdfBase64` + `pdfFilename`), selected by `contentType`. The

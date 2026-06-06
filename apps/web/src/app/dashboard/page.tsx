@@ -25,6 +25,7 @@ export default async function DashboardPage() {
           </p>
         </div>
         <div style={{ display: "flex", gap: "1rem", alignItems: "center" }}>
+          <Link href="/dashboard/onboarding">Onboarding</Link>
           <Link href="/dashboard/policies">Policies</Link>
           <form
             action={async () => {
