@@ -61,8 +61,12 @@ export default async function MyRecordPage() {
         </p>
       )}
 
+      <p style={{ marginTop: "1.5rem" }}>
+        <Link href="/me/policies">Policies to review →</Link>
+      </p>
+
       {ctx.membership.role === "ADMIN" ? (
-        <p style={{ marginTop: "1.5rem" }}>
+        <p style={{ marginTop: "0.5rem" }}>
           <Link href="/dashboard">Open the admin roster →</Link>
         </p>
       ) : null}

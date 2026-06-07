@@ -31,3 +31,32 @@ export function audienceWhere(
       return {};
   }
 }
+
+/**
+ * The reverse of {@link audienceWhere}: does a single assignment's audience
+ * include this employee? Used to resolve, for one employee, which policy
+ * versions are targeted at them (the employee-facing acknowledgement flow,
+ * RAYAAAA-22). Mirrors the same three cases so targeting stays consistent in
+ * both directions. The caller still confines the assignment set to the
+ * employee's own org (via `withOrg`), so this never reaches across tenants.
+ */
+export function assignmentMatchesEmployee(
+  assignment: { audienceType: AudienceType; audienceValue: string | null },
+  employee: { department: string | null; location: string | null },
+): boolean {
+  switch (assignment.audienceType) {
+    case "DEPARTMENT":
+      return (
+        employee.department != null &&
+        employee.department === assignment.audienceValue
+      );
+    case "LOCATION":
+      return (
+        employee.location != null &&
+        employee.location === assignment.audienceValue
+      );
+    case "ALL":
+    default:
+      return true;
+  }
+}

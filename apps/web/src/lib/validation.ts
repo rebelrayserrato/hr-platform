@@ -174,3 +174,24 @@ export const createAssignmentSchema = z
     }
   });
 export type CreateAssignmentInput = z.infer<typeof createAssignmentSchema>;
+
+// --- Acknowledgement (RAYAAAA-22) ------------------------------------------
+// The employee-supplied half of an acknowledgement: which version, the typed
+// name (method), and the checkbox affirmation. The server captures the rest —
+// employee id, server timestamp, IP, user-agent — which is never client-trusted.
+export const acknowledgePolicySchema = z.object({
+  policyVersionId: z.string().min(1, "Missing policy version").max(64),
+  typedName: z
+    .string()
+    .trim()
+    .min(1, "Type your full name to acknowledge")
+    .max(200),
+  // An HTML checkbox submits "on" when ticked and is absent otherwise; require
+  // an explicit affirmative so a record is never written without the checkbox.
+  affirm: z
+    .union([z.literal("on"), z.literal("true"), z.boolean()])
+    .refine((v) => v === "on" || v === "true" || v === true, {
+      message: "You must confirm you have read the policy",
+    }),
+});
+export type AcknowledgePolicyInput = z.infer<typeof acknowledgePolicySchema>;

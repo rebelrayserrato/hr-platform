@@ -1,5 +1,7 @@
+import { recordAuditEvent } from "@/lib/acknowledgements";
 import { getVersionContent } from "@/lib/policies";
 import { requireAdmin } from "@/lib/rbac";
+import { requestMeta } from "@/lib/request-meta";
 
 // Byte-for-byte retrieval of an immutable policy version. RBAC + tenant scope:
 // requireAdmin() resolves the caller's org and getVersionContent() runs through
@@ -19,6 +21,15 @@ export async function GET(
   const { versionId } = await params;
   const version = await getVersionContent(ctx.organizationId, versionId);
   if (!version) return new Response("Not found", { status: 404 });
+
+  // An admin retrieving the raw policy bytes is an EXPORT event (RAYAAAA-22).
+  await recordAuditEvent(ctx.organizationId, {
+    eventType: "EXPORT",
+    actorEmail: ctx.email,
+    policyVersionId: versionId,
+    detail: "Downloaded policy version content",
+    meta: await requestMeta(),
+  });
 
   if (version.contentType === "PDF" && version.pdfData) {
     const filename = sanitizeFilename(version.pdfFilename ?? "policy.pdf");

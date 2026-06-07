@@ -248,16 +248,32 @@ export function createAssignment(
       select: { id: true },
     });
     if (!version) return null;
-    return db.assignment.create({
+    const audienceValue =
+      input.audienceType === "ALL" ? null : (input.audienceValue ?? null);
+    const assignment = await db.assignment.create({
       data: {
         organizationId,
         policyVersionId: versionId,
         audienceType: input.audienceType,
-        audienceValue:
-          input.audienceType === "ALL" ? null : (input.audienceValue ?? null),
+        audienceValue,
         createdBy,
       },
     });
+    // Append an ASSIGN event to the audit trail (RAYAAAA-22). Same tx, so the
+    // assignment and its audit record commit together.
+    await db.auditLog.create({
+      data: {
+        organizationId,
+        eventType: "ASSIGN",
+        actorEmail: createdBy,
+        policyVersionId: versionId,
+        detail:
+          input.audienceType === "ALL"
+            ? "Targeted: everyone"
+            : `Targeted: ${input.audienceType} = ${audienceValue}`,
+      },
+    });
+    return assignment;
   });
 }
 

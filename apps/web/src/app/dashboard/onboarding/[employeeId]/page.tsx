@@ -45,6 +45,10 @@ export default async function EmployeeOnboardingPage({
       <ul style={{ listStyle: "none", padding: 0, display: "grid", gap: "0.6rem" }}>
         {tasks.map((task) => {
           const done = task.status === "DONE";
+          // Policy-linked items (RAYAAAA-22) complete only on a captured
+          // acknowledgement — their state is derived, never hand-toggled — so
+          // they render a read-only indicator instead of an admin toggle.
+          const derived = !!task.policyVersionId;
           return (
             <li
               key={task.id}
@@ -58,33 +62,62 @@ export default async function EmployeeOnboardingPage({
                 background: done ? "#f0fdf4" : "white",
               }}
             >
-              <form action={toggleTaskAction}>
-                <input type="hidden" name="taskId" value={task.id} />
-                <input type="hidden" name="employeeId" value={employee.id} />
-                <input type="hidden" name="status" value={done ? "PENDING" : "DONE"} />
-                <button
-                  type="submit"
-                  aria-label={done ? "Mark as not done" : "Mark as done"}
+              {derived ? (
+                <span
+                  aria-label={done ? "Acknowledged" : "Awaiting acknowledgement"}
+                  title={
+                    done
+                      ? "Acknowledged by the employee"
+                      : "Completes when the employee acknowledges the policy"
+                  }
                   style={{
                     width: 22,
                     height: 22,
                     borderRadius: 6,
                     border: "1px solid #9ca3af",
-                    background: done ? "#15803d" : "white",
+                    background: done ? "#15803d" : "#f3f4f6",
                     color: "white",
-                    cursor: "pointer",
-                    lineHeight: 1,
+                    lineHeight: "22px",
+                    textAlign: "center",
+                    fontSize: "0.8rem",
                   }}
                 >
-                  {done ? "✓" : ""}
-                </button>
-              </form>
+                  {done ? "✓" : "🔒"}
+                </span>
+              ) : (
+                <form action={toggleTaskAction}>
+                  <input type="hidden" name="taskId" value={task.id} />
+                  <input type="hidden" name="employeeId" value={employee.id} />
+                  <input type="hidden" name="status" value={done ? "PENDING" : "DONE"} />
+                  <button
+                    type="submit"
+                    aria-label={done ? "Mark as not done" : "Mark as done"}
+                    style={{
+                      width: 22,
+                      height: 22,
+                      borderRadius: 6,
+                      border: "1px solid #9ca3af",
+                      background: done ? "#15803d" : "white",
+                      color: "white",
+                      cursor: "pointer",
+                      lineHeight: 1,
+                    }}
+                  >
+                    {done ? "✓" : ""}
+                  </button>
+                </form>
+              )}
               <div>
                 <div style={{ fontWeight: 600, textDecoration: done ? "line-through" : "none" }}>
                   {task.title}
                 </div>
                 {task.description ? (
                   <div style={{ color: "#6b7280", fontSize: "0.85rem" }}>{task.description}</div>
+                ) : null}
+                {derived && !done ? (
+                  <div style={{ color: "#9ca3af", fontSize: "0.78rem", marginTop: "0.2rem" }}>
+                    Awaiting the employee&apos;s acknowledgement
+                  </div>
                 ) : null}
               </div>
             </li>

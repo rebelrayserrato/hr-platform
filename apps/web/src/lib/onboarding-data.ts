@@ -9,6 +9,7 @@ import "server-only";
 import { Prisma, withOrg } from "@hr/db";
 import type { Employee, OnboardingTask } from "@hr/db";
 
+import { syncEmployeePolicyTasks } from "./acknowledgements";
 import {
   DEFAULT_ONBOARDING_TASKS,
   computeProgress,
@@ -56,7 +57,10 @@ export function listEmployeesWithOnboarding(
     const employees = await db.employee.findMany({
       orderBy: [{ createdAt: "desc" }],
     });
-    for (const e of employees) await ensureChecklist(db, organizationId, e.id);
+    for (const e of employees) {
+      await ensureChecklist(db, organizationId, e.id);
+      await syncEmployeePolicyTasks(db, organizationId, e);
+    }
 
     const withTasks = await db.employee.findMany({
       orderBy: [{ createdAt: "desc" }],
@@ -85,6 +89,7 @@ export function getOnboarding(
     const employee = await db.employee.findUnique({ where: { id: employeeId } });
     if (!employee) return null;
     await ensureChecklist(db, organizationId, employeeId);
+    await syncEmployeePolicyTasks(db, organizationId, employee);
     const tasks = await db.onboardingTask.findMany({
       where: { employeeId },
       orderBy: [{ position: "asc" }, { createdAt: "asc" }],
@@ -95,9 +100,12 @@ export function getOnboarding(
 }
 
 /**
- * Set a task's status, stamping/clearing `completedAt`. Returns the task (so the
- * caller can revalidate the employee view), or `null` when the task is not in
- * the tenant.
+ * Set a MANUAL task's status, stamping/clearing `completedAt`. Returns the task
+ * (so the caller can revalidate the employee view), or `null` when the task is
+ * not in the tenant. Policy-linked tasks (`policyVersionId` set) are refused:
+ * their completion is DERIVED from a captured acknowledgement (RAYAAAA-22), so
+ * an admin cannot hand-complete a "read the policy" item without the employee's
+ * acknowledgement.
  */
 export function setTaskStatus(
   organizationId: string,
@@ -107,6 +115,7 @@ export function setTaskStatus(
   return withOrg(organizationId, async (db) => {
     const existing = await db.onboardingTask.findUnique({ where: { id: taskId } });
     if (!existing) return null;
+    if (existing.policyVersionId) return existing; // derived; not hand-toggled.
     return db.onboardingTask.update({
       where: { id: taskId },
       data: {

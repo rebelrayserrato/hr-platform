@@ -32,12 +32,14 @@ model Organization {
   createdAt     DateTime @default(now())
   updatedAt     DateTime @updatedAt
 
-  memberships     Membership[]
-  employees       Employee[]
-  policies        Policy[]
-  policyVersions  PolicyVersion[]
-  assignments     Assignment[]
-  onboardingTasks OnboardingTask[]
+  memberships      Membership[]
+  employees        Employee[]
+  policies         Policy[]
+  policyVersions   PolicyVersion[]
+  assignments      Assignment[]
+  onboardingTasks  OnboardingTask[]
+  acknowledgements Acknowledgement[]
+  auditLogs        AuditLog[]
 
   @@map("organizations")
 }
@@ -109,8 +111,9 @@ model Employee {
   createdAt        DateTime         @default(now())
   updatedAt        DateTime         @updatedAt
 
-  organization    Organization     @relation(fields: [organizationId], references: [id], onDelete: Cascade)
-  onboardingTasks OnboardingTask[]
+  organization     Organization      @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  onboardingTasks  OnboardingTask[]
+  acknowledgements Acknowledgement[]
 
   @@unique([organizationId, workEmail])
   @@index([organizationId])
@@ -133,24 +136,37 @@ enum OnboardingTaskStatus {
 }
 
 /// A single item on an employee's onboarding checklist. Tenant-scoped.
+///
+/// A task is either MANUAL (admin toggles it) or POLICY-LINKED: when
+/// `policyVersionId` is set the item is an "Acknowledge: <policy>" step whose
+/// completion is DERIVED from the existence of a valid Acknowledgement
+/// (RAYAAAA-22). Policy-linked tasks are synced by the data layer and are never
+/// hand-toggled; the admin toggle path rejects them so the checklist item can
+/// only complete on a captured acknowledgement, not a mere page view.
 model OnboardingTask {
-  id             String               @id @default(cuid())
-  organizationId String
-  employeeId     String
-  title          String
-  description    String?
-  status         OnboardingTaskStatus @default(PENDING)
+  id              String               @id @default(cuid())
+  organizationId  String
+  employeeId      String
+  /// Set when this item tracks acknowledgement of a specific policy version;
+  /// null for a plain manual checklist item.
+  policyVersionId String?
+  title           String
+  description     String?
+  status          OnboardingTaskStatus @default(PENDING)
   /// Display/sort order within an employee's checklist.
-  position       Int                  @default(0)
-  completedAt    DateTime?
-  createdAt      DateTime             @default(now())
-  updatedAt      DateTime             @updatedAt
+  position        Int                  @default(0)
+  completedAt     DateTime?
+  createdAt       DateTime             @default(now())
+  updatedAt       DateTime             @updatedAt
 
-  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
-  employee     Employee     @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  organization  Organization   @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  employee      Employee       @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  policyVersion PolicyVersion? @relation(fields: [policyVersionId], references: [id], onDelete: Cascade)
 
+  @@unique([employeeId, policyVersionId])
   @@index([organizationId])
   @@index([employeeId])
+  @@index([policyVersionId])
   @@map("onboarding_tasks")
 }
 
@@ -218,9 +234,11 @@ model PolicyVersion {
   /// Email of the admin who published this version (audit trail).
   publishedBy    String?
 
-  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
-  policy       Policy       @relation(fields: [policyId], references: [id], onDelete: Cascade)
-  assignments  Assignment[]
+  organization     Organization      @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  policy           Policy            @relation(fields: [policyId], references: [id], onDelete: Cascade)
+  assignments      Assignment[]
+  acknowledgements Acknowledgement[]
+  onboardingTasks  OnboardingTask[]
 
   @@unique([policyId, versionNumber])
   @@index([organizationId])
@@ -248,4 +266,93 @@ model Assignment {
   @@index([organizationId])
   @@index([policyVersionId])
   @@map("assignments")
+}
+
+// ---------------------------------------------------------------------------
+// Acknowledgement + audit trail (RAYAAAA-22)
+// ---------------------------------------------------------------------------
+// The compliance payoff of the v1 wedge. An `Acknowledgement` is the
+// tamper-evident record that a specific employee affirmed a specific, immutable
+// `PolicyVersion`: who, which version, the server timestamp, the method (typed
+// name + checkbox), and the captured IP + user-agent. Like policy_versions,
+// acknowledgements and audit_logs are APPEND-ONLY — the migration installs a
+// trigger that raises on any UPDATE/DELETE, so the record cannot be edited or
+// deleted via any path. That immutability is the product's defensibility value.
+//
+// PII: captured IP/user-agent are PII tied to the acknowledgement and live under
+// the same tenant-isolation + (future) retention rules as the employee record.
+//
+// CLAIMS GUARDRAIL (RAYAAAA-12 #3): this captures the record; do NOT describe it
+// as "audit-defensible", "legally binding", or a "certified e-signature" in any
+// UI/marketing/contract until qualified legal review signs off.
+
+/// One immutable acknowledgement of a policy version by an employee. Exactly one
+/// per (employee, version) — re-affirming is a no-op, not a second record.
+model Acknowledgement {
+  id              String   @id @default(cuid())
+  organizationId  String
+  employeeId      String
+  policyVersionId String
+  /// Server-authoritative capture time (never client-supplied).
+  acknowledgedAt  DateTime @default(now())
+  /// The name the employee typed to affirm (method = typed name + checkbox).
+  typedName       String
+  /// The checkbox affirmation; always true for a written record.
+  affirmed        Boolean
+  /// PII: source IP at capture, best-effort from the proxy chain. Nullable when
+  /// it cannot be determined.
+  ipAddress       String?
+  /// PII: client user-agent string at capture. Nullable when absent.
+  userAgent       String?
+
+  organization  Organization  @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  employee      Employee      @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  policyVersion PolicyVersion @relation(fields: [policyVersionId], references: [id], onDelete: Cascade)
+
+  @@unique([employeeId, policyVersionId])
+  @@index([organizationId])
+  @@index([policyVersionId])
+  @@map("acknowledgements")
+}
+
+/// What an `AuditLog` row records.
+enum AuditEventType {
+  ASSIGN
+  VIEW
+  ACKNOWLEDGE
+  EXPORT
+}
+
+/// Append-only event stream for the compliance flow. Denormalized on purpose:
+/// rows reference subjects by id (no FK to mutable/immutable subjects beyond the
+/// owning org) so the log is a permanent, self-contained record even as the rest
+/// of the model evolves. There is no update/delete path, in the data layer or in
+/// the DB (append-only trigger).
+model AuditLog {
+  id                String         @id @default(cuid())
+  organizationId    String
+  eventType         AuditEventType
+  /// Email of the actor who caused the event (admin for ASSIGN/EXPORT, the
+  /// employee for VIEW/ACKNOWLEDGE). Null when not attributable.
+  actorEmail        String?
+  /// Subject employee, when the event concerns one.
+  employeeId        String?
+  /// Subject policy version, when the event concerns one.
+  policyVersionId   String?
+  /// The acknowledgement produced, for ACKNOWLEDGE events.
+  acknowledgementId String?
+  /// PII: source IP at the time of the event, when captured.
+  ipAddress         String?
+  /// PII: client user-agent at the time of the event, when captured.
+  userAgent         String?
+  /// Optional human-readable context (e.g. the audience targeted on ASSIGN).
+  detail            String?
+  createdAt         DateTime       @default(now())
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId])
+  @@index([organizationId, eventType])
+  @@index([policyVersionId])
+  @@map("audit_logs")
 }
