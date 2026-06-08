@@ -18,6 +18,21 @@ Internet ──443──> Caddy ──> app:3000 (Next.js standalone) ──> db
 
 ## One-time VPS setup
 
+> **Fast path (scripted bootstrap):** once you have SSH access to the VPS, the
+> very first go-live is a single command — no GitHub remote required yet:
+>
+> ```bash
+> VPS_HOST=<ip> VPS_USER=deploy VPS_SSH_KEY=~/.ssh/hr_deploy \
+> APP_DOMAIN=app.example.com scripts/first-deploy.sh
+> ```
+>
+> [`scripts/first-deploy.sh`](../scripts/first-deploy.sh) rsyncs the working
+> tree to the server, installs Docker + the compose plugin, restricts the
+> firewall to 80/443, generates a server-side `.env` (secrets created on the
+> box, never committed), then runs migrations and starts the stack. It is
+> idempotent. The manual steps below document the same flow for reference and
+> for ongoing operation.
+
 1. Provision a Hostinger KVM VPS (Ubuntu 22.04+). Point your DNS `A` record for
    `APP_DOMAIN` at the VPS IP.
 2. Install Docker Engine + the compose plugin.
