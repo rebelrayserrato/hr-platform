@@ -20,13 +20,14 @@
 # Required environment (delivered via the agent secret config / CI, NOT commits):
 #   GH_OWNER      GitHub org or user that will host the repo
 #   GH_PUSH_TOKEN fine-grained PAT with Contents + Administration: write
-#   VPS_HOST      VPS IP or hostname              (reused from RAYAAAA-55)
+#   VPS_HOST      VPS IP or hostname  (alias accepted: VPS_IP)
 #   VPS_USER      deploy SSH user
-#   VPS_SSH_KEY   path to the private key file    (PEM/OpenSSH)
-#   VPS_PORT      SSH port
-#   VPS_APP_DIR   repo path on the server         (e.g. /opt/hr-platform)
-# Optional:
+#   VPS_SSH_KEY   private key — a file path OR inline PEM/OpenSSH material
+# Optional (sensible defaults applied):
+#   VPS_PORT      SSH port                        (default: 22)
+#   VPS_APP_DIR   repo path on the server         (default: /opt/hr-platform)
 #   GH_REPO       repo name under the owner       (default: hr-platform)
+#   APP_DOMAIN    public domain (alias: TRAEFIK_HOST) — informational only here
 #
 # Usage:
 #   GH_OWNER=acme GH_PUSH_TOKEN=github_pat_xxx \
@@ -41,10 +42,33 @@ LOCAL_TRUNK="master"   # pushed to remote `main`
 REMOTE_TRUNK="main"
 
 die() { echo "error: $*" >&2; exit 1; }
-for v in GH_OWNER GH_PUSH_TOKEN VPS_HOST VPS_USER VPS_SSH_KEY VPS_PORT VPS_APP_DIR; do
+
+# Accept the secret names the deploy config actually uses. VPS_HOST and
+# APP_DOMAIN are the canonical names; VPS_IP / TRAEFIK_HOST are accepted aliases
+# (that's how the RAYAAAA-55 deploy secrets are loaded).
+VPS_HOST="${VPS_HOST:-${VPS_IP:-}}"
+APP_DOMAIN="${APP_DOMAIN:-${TRAEFIK_HOST:-}}"
+# Sensible defaults so the CEO only has to supply the genuinely-secret values.
+VPS_PORT="${VPS_PORT:-22}"
+VPS_APP_DIR="${VPS_APP_DIR:-/opt/hr-platform}"
+
+for v in GH_OWNER GH_PUSH_TOKEN VPS_HOST VPS_USER VPS_SSH_KEY; do
   [ -n "${!v:-}" ] || die "$v is required (see header)"
 done
-[ -f "$VPS_SSH_KEY" ] || die "VPS_SSH_KEY file not found: $VPS_SSH_KEY"
+
+# VPS_SSH_KEY may be a path to a key file OR the inline PEM/OpenSSH material
+# (env-delivered secrets are inline). Normalise to a 0600 temp file either way.
+if [ -f "$VPS_SSH_KEY" ]; then
+  SSH_KEY_FILE="$VPS_SSH_KEY"
+else
+  case "$VPS_SSH_KEY" in
+    *"BEGIN "*"PRIVATE KEY"*)
+      SSH_KEY_FILE="$(mktemp)"; chmod 600 "$SSH_KEY_FILE"
+      printf '%s\n' "$VPS_SSH_KEY" > "$SSH_KEY_FILE"
+      trap 'rm -f "$SSH_KEY_FILE"' EXIT ;;
+    *) die "VPS_SSH_KEY is neither a readable file nor inline PEM key material" ;;
+  esac
+fi
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$REPO_ROOT"
@@ -135,7 +159,7 @@ gh secret set VPS_HOST    -R "$SLUG" --body "$VPS_HOST"
 gh secret set VPS_USER    -R "$SLUG" --body "$VPS_USER"
 gh secret set VPS_PORT    -R "$SLUG" --body "$VPS_PORT"
 gh secret set VPS_APP_DIR -R "$SLUG" --body "$VPS_APP_DIR"
-gh secret set VPS_SSH_KEY -R "$SLUG" < "$VPS_SSH_KEY"
+gh secret set VPS_SSH_KEY -R "$SLUG" < "$SSH_KEY_FILE"
 
 echo "==> GitHub bootstrap complete for $SLUG"
 echo "    Trunk: origin/$REMOTE_TRUNK (protected). CI runs on push/PR;"
