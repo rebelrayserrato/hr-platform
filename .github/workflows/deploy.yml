@@ -33,6 +33,6 @@ jobs:
             git fetch --all --prune
             git reset --hard origin/main
             # Apply DB migrations (one-off), then rebuild + restart the stack.
-            docker compose -f docker-compose.prod.yml --profile tools run --rm migrate
-            docker compose -f docker-compose.prod.yml up -d --build
+            docker compose -f docker-compose.prod.yml -f docker-compose.traefik.yml --profile tools run --rm migrate
+            docker compose -f docker-compose.prod.yml -f docker-compose.traefik.yml up -d --build db app
             docker image prune -f
