@@ -18,6 +18,21 @@ Internet ──443──> Caddy ──> app:3000 (Next.js standalone) ──> db
 
 ## One-time VPS setup
 
+> **Fast path (scripted bootstrap):** once you have SSH access to the VPS, the
+> very first go-live is a single command — no GitHub remote required yet:
+>
+> ```bash
+> VPS_HOST=<ip> VPS_USER=deploy VPS_SSH_KEY=~/.ssh/hr_deploy \
+> APP_DOMAIN=app.example.com scripts/first-deploy.sh
+> ```
+>
+> [`scripts/first-deploy.sh`](../scripts/first-deploy.sh) rsyncs the working
+> tree to the server, installs Docker + the compose plugin, restricts the
+> firewall to 80/443, generates a server-side `.env` (secrets created on the
+> box, never committed), then runs migrations and starts the stack. It is
+> idempotent. The manual steps below document the same flow for reference and
+> for ongoing operation.
+
 1. Provision a Hostinger KVM VPS (Ubuntu 22.04+). Point your DNS `A` record for
    `APP_DOMAIN` at the VPS IP.
 2. Install Docker Engine + the compose plugin.
@@ -38,6 +53,37 @@ Internet ──443──> Caddy ──> app:3000 (Next.js standalone) ──> db
    docker compose -f docker-compose.prod.yml up -d --build
    ```
    Caddy obtains a Let's Encrypt cert automatically once DNS resolves.
+
+## Shared-Traefik host (current production target)
+
+The live VPS (`srv1723886.hstgr.cloud`, the box that also runs the Paperclip
+control plane) **already runs a host-network Traefik** that owns `:80`/`:443`
+with a Let's Encrypt HTTP-challenge resolver. The bundled Caddy service cannot
+bind those ports there, so on this host we route through the existing Traefik
+and drop Caddy, via [`docker-compose.traefik.yml`](../docker-compose.traefik.yml):
+
+```
+Internet ──443──> Traefik (host) ──> app:3000 (Next.js) ──> db:5432 (Postgres + RLS)
+```
+
+Bring-up on this host (Caddy omitted, Traefik labels applied):
+
+```bash
+docker compose -f docker-compose.prod.yml --profile tools run --rm migrate
+docker compose -f docker-compose.prod.yml -f docker-compose.traefik.yml up -d db app
+```
+
+`APP_DOMAIN` / `AUTH_URL` in `.env` must match the `Host()` rule in the override
+(currently `hr.srv1723886.hstgr.cloud`; `*.srv1723886.hstgr.cloud` is wildcard
+DNS to the box, so Traefik issues the cert with no extra DNS setup). To cut over
+to a custom production domain later: add an `A`/`AAAA` record to this VPS IP,
+update the `Host()` rule and `.env` (`APP_DOMAIN`, `AUTH_URL`), then re-run the
+bring-up command. The base [`docker-compose.prod.yml`](../docker-compose.prod.yml)
+(Caddy) remains valid for a standalone VPS with no pre-existing proxy.
+
+> Note: `first-deploy.sh` uses `rsync`; if the local machine lacks it, sync the
+> working tree with `tar -cz … | ssh … 'tar -xz -C /opt/hr-platform'` instead
+> (both ends only need `tar`).
 
 ## GitHub repo configuration
 

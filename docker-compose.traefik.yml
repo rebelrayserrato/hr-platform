@@ -1,0 +1,36 @@
+# Host-specific override for the Hostinger VPS that ALREADY runs a shared
+# Traefik reverse proxy (the box also hosts the Paperclip control plane).
+#
+# On that box Traefik owns :80/:443 with a Let's Encrypt HTTP-challenge
+# resolver, so the bundled Caddy service cannot bind those ports. This override
+# routes the app through the existing Traefik via Docker labels instead and
+# drops Caddy from the stack. The base docker-compose.prod.yml (Caddy) stays
+# valid for a standalone VPS with no pre-existing proxy.
+#
+#   docker compose -f docker-compose.prod.yml -f docker-compose.traefik.yml \
+#       up -d db app
+#
+# APP_DOMAIN / AUTH_URL in .env must match the Host() rule below.
+
+services:
+  # Caddy is not used on this host; Traefik terminates TLS. Neutralize it so a
+  # plain `up` cannot try to bind :80/:443. (Selecting `db app` explicitly also
+  # avoids starting it.)
+  caddy:
+    profiles: ["unused"]
+
+  app:
+    labels:
+      traefik.enable: "true"
+      traefik.docker.network: "hr-platform_default"
+      # HTTP -> HTTPS redirect
+      traefik.http.routers.hr-platform-http.entrypoints: "web"
+      traefik.http.routers.hr-platform-http.rule: "Host(`hr.srv1723886.hstgr.cloud`)"
+      traefik.http.routers.hr-platform-http.middlewares: "hr-platform-redirect"
+      traefik.http.middlewares.hr-platform-redirect.redirectscheme.scheme: "https"
+      traefik.http.middlewares.hr-platform-redirect.redirectscheme.permanent: "true"
+      # HTTPS router with Let's Encrypt
+      traefik.http.routers.hr-platform.entrypoints: "websecure"
+      traefik.http.routers.hr-platform.rule: "Host(`hr.srv1723886.hstgr.cloud`)"
+      traefik.http.routers.hr-platform.tls.certresolver: "letsencrypt"
+      traefik.http.services.hr-platform.loadbalancer.server.port: "3000"
