@@ -28,6 +28,9 @@ export default function NewAgentPage({ params }: { params: Promise<{ companyId: 
   useEffect(() => {
     params.then(p => {
       setCompanyId(p.companyId);
+      // Pre-fill the manager when arriving from an org-chart "Add subordinate".
+      const preManager = new URLSearchParams(window.location.search).get("managerId");
+      if (preManager) setManagerAgentId(preManager);
       fetch(`/api/axarium/companies/${p.companyId}/agents`)
         .then(r => r.json())
         .then((d: { agents?: Agent[] }) => setAgents(d.agents ?? []))
