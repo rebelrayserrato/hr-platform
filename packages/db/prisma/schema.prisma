@@ -395,7 +395,10 @@ enum AxCompanyStatus {
 enum AxAgentStatus {
   draft
   active
+  idle
   paused
+  budget_paused
+  error
   terminated
 }
 
@@ -507,6 +510,7 @@ model AxAgent {
   currency          String        @default("USD")
   heartbeatEnabled  Boolean       @default(false)
   heartbeatSchedule String?
+  concurrencyLimit  Int           @default(1)
   lastHeartbeatAt   DateTime?
   lastActiveAt      DateTime?
   createdAt         DateTime      @default(now())
@@ -588,13 +592,20 @@ model AxRun {
   companyId  String
   agentId    String?
   issueId    String?
-  status     AxRunStatus @default(queued)
-  trigger    String?
-  startedAt  DateTime?
-  finishedAt DateTime?
-  error      String?
-  meta       Json?
-  createdAt  DateTime    @default(now())
+  status      AxRunStatus @default(queued)
+  trigger     String?
+  triggerType String?
+  triggerId   String?
+  sessionId   String?
+  startedAt   DateTime?
+  finishedAt  DateTime?
+  input       Json?
+  output      Json?
+  usage       Json?
+  cost        Decimal?    @db.Decimal(12, 4)
+  error       String?
+  meta        Json?
+  createdAt   DateTime    @default(now())
   updatedAt  DateTime    @updatedAt
 
   company AxCompany    @relation(fields: [companyId], references: [id], onDelete: Cascade)

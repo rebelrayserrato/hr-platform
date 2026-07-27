@@ -6,7 +6,12 @@ import { Prisma } from "@hr/db";
 import { requireAgentInCompany } from "./authz";
 import type { AxDb } from "./client";
 import { ConflictError, ValidationError } from "./errors";
-import type { CreateAgentInput, UpdateAgentInput } from "./validation";
+import { currentPeriodStart } from "./period";
+import type {
+  CreateAgentInput,
+  ListAgentsQueryInput,
+  UpdateAgentInput,
+} from "./validation";
 
 function isUniqueViolation(err: unknown): boolean {
   return (
@@ -14,15 +19,85 @@ function isUniqueViolation(err: unknown): boolean {
   );
 }
 
-export function listAgents(db: AxDb, companyId: string) {
+/**
+ * List agents in a company, optionally filtered by `status` / `managerId` /
+ * `search` (name or title, case-insensitive) and cursor-paginated by id.
+ * Returns a plain array so server components can consume it directly; the API
+ * route derives `nextCursor` from the length when it needs pagination.
+ */
+export function listAgents(
+  db: AxDb,
+  companyId: string,
+  query: ListAgentsQueryInput = {},
+) {
+  const { status, managerId, search, limit, cursor } = query;
+  const where: Prisma.AxAgentWhereInput = { companyId };
+  if (status) where.status = status;
+  if (managerId) where.managerAgentId = managerId;
+  if (search) {
+    where.OR = [
+      { name: { contains: search, mode: "insensitive" } },
+      { title: { contains: search, mode: "insensitive" } },
+    ];
+  }
+
   return db.axAgent.findMany({
-    where: { companyId },
+    where,
     orderBy: { createdAt: "asc" },
+    ...(limit ? { take: limit } : {}),
+    ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
   });
 }
 
 export function getAgent(db: AxDb, companyId: string, agentId: string) {
   return requireAgentInCompany(db, companyId, agentId);
+}
+
+/**
+ * Agent with computed fields for the detail page: number of direct reports and
+ * spend so far this billing period (compared against `budgetAmount`). All
+ * aggregates are company-scoped.
+ */
+export async function getAgentDetail(
+  db: AxDb,
+  companyId: string,
+  agentId: string,
+) {
+  const agent = await requireAgentInCompany(db, companyId, agentId);
+  const [directReports, costAgg] = await Promise.all([
+    db.axAgent.count({ where: { companyId, managerAgentId: agentId } }),
+    db.axCostEvent.aggregate({
+      where: { companyId, agentId, createdAt: { gte: currentPeriodStart() } },
+      _sum: { amount: true },
+    }),
+  ]);
+  return {
+    ...agent,
+    directReports,
+    currentPeriodCost: costAgg._sum.amount ?? new Prisma.Decimal(0),
+    budgetAmount: agent.monthlyBudget,
+  };
+}
+
+// Allowed status transitions. `terminated` is terminal; everything else may be
+// terminated, and the operational states move between active/paused/idle per
+// the issue (active <-> paused, resume from budget_paused/error, activate a
+// draft). A no-op (same status) is always allowed.
+const STATUS_TRANSITIONS: Record<string, readonly string[]> = {
+  draft: ["active", "terminated"],
+  active: ["paused", "idle", "budget_paused", "error", "terminated"],
+  idle: ["active", "paused", "terminated"],
+  paused: ["active", "terminated"],
+  budget_paused: ["active", "paused", "terminated"],
+  error: ["active", "paused", "terminated"],
+  terminated: [],
+};
+
+function assertStatusTransition(from: string, to: string): void {
+  if (from === to) return;
+  if (!(STATUS_TRANSITIONS[from] ?? []).includes(to)) {
+    throw new ValidationError(`Invalid status transition: ${from} -> ${to}`);
+  }
 }
 
 /**
@@ -76,6 +151,7 @@ export async function createAgent(
         adapterConfig: input.adapterConfig as Prisma.InputJsonValue | undefined,
         monthlyBudget: input.monthlyBudget,
         currency: input.currency,
+        concurrencyLimit: input.concurrencyLimit,
         heartbeatEnabled: input.heartbeatEnabled,
         heartbeatSchedule: input.heartbeatSchedule,
       },
@@ -95,7 +171,12 @@ export async function updateAgent(
   input: UpdateAgentInput,
 ) {
   // Load (and company-scope) the target first.
-  await requireAgentInCompany(db, companyId, agentId);
+  const current = await requireAgentInCompany(db, companyId, agentId);
+
+  // Guard status transitions (active <-> paused, resume, * -> terminated).
+  if (input.status !== undefined) {
+    assertStatusTransition(current.status, input.status);
+  }
 
   if (input.managerAgentId !== undefined && input.managerAgentId !== null) {
     if (input.managerAgentId === agentId) {
@@ -119,9 +200,14 @@ export async function updateAgent(
     adapterConfig: input.adapterConfig as Prisma.InputJsonValue | undefined,
     monthlyBudget: input.monthlyBudget,
     currency: input.currency,
+    concurrencyLimit: input.concurrencyLimit,
     heartbeatEnabled: input.heartbeatEnabled,
     heartbeatSchedule: input.heartbeatSchedule,
   };
+  // Stamp terminatedAt when moving into the terminal state.
+  if (input.status === "terminated" && current.status !== "terminated") {
+    data.terminatedAt = new Date();
+  }
   if (input.managerAgentId !== undefined) {
     data.manager =
       input.managerAgentId === null

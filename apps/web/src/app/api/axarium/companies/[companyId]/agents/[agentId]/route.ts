@@ -2,7 +2,7 @@
 // (PATCH also drives reporting-line changes, cycle-checked in the service).
 import { prisma } from "@hr/db";
 
-import { getAgent, updateAgent } from "@/lib/axarium/agents";
+import { getAgentDetail, updateAgent } from "@/lib/axarium/agents";
 import { requireCompanyAccess } from "@/lib/axarium/authz";
 import { readJson, resolvePrincipal, runHandler } from "@/lib/axarium/http";
 import { updateAgentSchema } from "@/lib/axarium/validation";
@@ -14,7 +14,8 @@ export function GET(_req: Request, { params }: Ctx) {
     const { companyId, agentId } = await params;
     const principal = await resolvePrincipal();
     await requireCompanyAccess(prisma, companyId, principal);
-    return getAgent(prisma, companyId, agentId);
+    // Enriched with directReports count, currentPeriodCost and budgetAmount.
+    return getAgentDetail(prisma, companyId, agentId);
   });
 }
 
