@@ -32,5 +32,9 @@
     "@prisma/engines@6.19.3": true,
     "prisma@6.19.3": true,
     "sharp@0.34.5": true
+  },
+  "dependencies": {
+    "@tanstack/react-query": "^5.101.4",
+    "lucide-react": "^1.27.0"
   }
 }
