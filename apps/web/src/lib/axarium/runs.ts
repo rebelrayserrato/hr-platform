@@ -197,9 +197,18 @@ export async function addRunEvent(
   });
 }
 
-export function listRunEvents(db: AxDb, companyId: string, runId: string) {
+export function listRunEvents(
+  db: AxDb,
+  companyId: string,
+  runId: string,
+  afterSeq?: number,
+) {
   return db.axRunEvent.findMany({
-    where: { runId, companyId },
+    where: {
+      runId,
+      companyId,
+      ...(afterSeq != null ? { seq: { gt: afterSeq } } : {}),
+    },
     orderBy: { seq: "asc" },
   });
 }

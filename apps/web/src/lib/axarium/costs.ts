@@ -2,6 +2,7 @@
 import { Prisma } from "@hr/db";
 
 import type { AxDb } from "./client";
+import { currentPeriodStart } from "./period";
 
 export interface ListCostEventsFilter {
   agentId?: string;
@@ -68,8 +69,12 @@ export interface RecordCostInput {
   meta?: Record<string, unknown>;
 }
 
-export function recordCost(db: AxDb, companyId: string, input: RecordCostInput) {
-  return db.axCostEvent.create({
+export async function recordCost(
+  db: AxDb,
+  companyId: string,
+  input: RecordCostInput,
+) {
+  const event = await db.axCostEvent.create({
     data: {
       companyId,
       agentId: input.agentId,
@@ -81,4 +86,75 @@ export function recordCost(db: AxDb, companyId: string, input: RecordCostInput) 
       meta: input.meta as Prisma.InputJsonValue | undefined,
     },
   });
+
+  // Budget enforcement: check utilization after recording the cost.
+  // At ≥100%: auto-pause the agent and emit a budget_exhausted activity event.
+  // At ≥80% (but <100%): emit a budget_warning activity event.
+  if (input.agentId) {
+    const agent = await db.axAgent.findFirst({
+      where: { id: input.agentId, companyId },
+      select: { monthlyBudget: true, status: true },
+    });
+
+    if (agent?.monthlyBudget != null) {
+      const periodAgg = await db.axCostEvent.aggregate({
+        where: {
+          companyId,
+          agentId: input.agentId,
+          createdAt: { gte: currentPeriodStart() },
+        },
+        _sum: { amount: true },
+      });
+      const spent = new Prisma.Decimal(periodAgg._sum.amount ?? 0);
+      const budget = new Prisma.Decimal(agent.monthlyBudget);
+      const pct = budget.greaterThan(0)
+        ? Math.round(spent.dividedBy(budget).times(100).toNumber())
+        : 0;
+
+      if (spent.greaterThanOrEqualTo(budget)) {
+        // Hard stop: pause the agent if not already paused.
+        if (agent.status !== "budget_paused") {
+          await db.axAgent.update({
+            where: { id: input.agentId },
+            data: { status: "budget_paused" },
+          });
+        }
+        await db.axActivityEvent.create({
+          data: {
+            companyId,
+            actorType: "system",
+            verb: "budget_exhausted",
+            objectType: "agent",
+            objectId: input.agentId,
+            metadata: {
+              spent: Number(spent),
+              budget: Number(budget),
+              utilizationPct: pct,
+              currency: input.currency ?? "USD",
+            } as Prisma.InputJsonValue,
+          },
+        });
+      } else if (pct >= 80) {
+        // Soft warning (emitted every cost event in the 80–99% band — callers
+        // can deduplicate by checking recent activity if needed).
+        await db.axActivityEvent.create({
+          data: {
+            companyId,
+            actorType: "system",
+            verb: "budget_warning",
+            objectType: "agent",
+            objectId: input.agentId,
+            metadata: {
+              spent: Number(spent),
+              budget: Number(budget),
+              utilizationPct: pct,
+              currency: input.currency ?? "USD",
+            } as Prisma.InputJsonValue,
+          },
+        });
+      }
+    }
+  }
+
+  return event;
 }

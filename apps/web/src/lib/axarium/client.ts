@@ -17,6 +17,11 @@ export type AxDb = Pick<
   | "axCostEvent"
   | "axApproval"
   | "axActivityEvent"
+  | "axGoal"
+  | "axProject"
+  | "axRoutine"
+  | "axSkill"
+  | "axArtifact"
 > & {
   $transaction: PrismaClient["$transaction"];
 };

@@ -7,6 +7,7 @@ import { prisma } from "@hr/db";
 
 import { getRun } from "@/lib/axarium/runs";
 import { listAgents } from "@/lib/axarium/agents";
+import RunLivePanel from "./RunLivePanel";
 
 export const dynamic = "force-dynamic";
 
@@ -17,19 +18,6 @@ const statusConfig: Partial<Record<string, { label: string; bg: string; text: st
   succeeded: { label: "Succeeded", bg: "#f0fdf4", text: "#15803d", dot: "#16a34a" },
   failed:    { label: "Failed",    bg: "#fef2f2", text: "#b91c1c", dot: "#dc2626" },
   cancelled: { label: "Cancelled", bg: "#f9fafb", text: "#6b7280", dot: "#9ca3af" },
-};
-
-const eventTypeLabel: Record<string, string> = {
-  started:   "▶ Started",
-  message:   "💬 Message",
-  tool_call: "🔧 Tool call",
-  tool_result: "✅ Tool result",
-  tool_error: "❌ Tool error",
-  usage:     "📊 Usage",
-  artifact:  "📎 Artifact",
-  completed: "✔ Completed",
-  failed:    "✖ Failed",
-  cancelled: "⊘ Cancelled",
 };
 
 function elapsed(start: Date | null, end: Date | null): string | null {
@@ -92,53 +80,18 @@ export default async function RunDetailPage({
             )}
           </div>
 
-          <div style={{ background: "#fff", border: "1px solid #e5e7eb", borderRadius: 8, overflow: "hidden" }}>
-            <div style={{ padding: "0.75rem 1rem", borderBottom: "1px solid #e5e7eb", fontWeight: 600, fontSize: "0.875rem" }}>
-              Event log ({run.events.length})
-            </div>
-            {run.events.length === 0 ? (
-              <div style={{ padding: "2rem", textAlign: "center", color: "#9ca3af", fontSize: "0.875rem" }}>
-                No events recorded yet.
-              </div>
-            ) : (
-              <div style={{ fontFamily: "monospace", fontSize: "0.78rem" }}>
-                {run.events.map((ev, i) => (
-                  <div
-                    key={ev.id}
-                    style={{
-                      display: "flex",
-                      gap: "0.75rem",
-                      padding: "0.5rem 1rem",
-                      borderBottom: i < run.events.length - 1 ? "1px solid #f3f4f6" : "none",
-                      alignItems: "flex-start",
-                    }}
-                  >
-                    <span style={{ color: "#9ca3af", width: 24, flexShrink: 0 }}>{ev.seq}</span>
-                    <span style={{ color: "#374151", width: 120, flexShrink: 0 }}>
-                      {eventTypeLabel[ev.type] ?? ev.type}
-                    </span>
-                    {ev.payload && (
-                      <span style={{ color: "#6b7280", flex: 1, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                        {JSON.stringify(ev.payload).slice(0, 120)}
-                      </span>
-                    )}
-                    <span style={{ color: "#9ca3af", flexShrink: 0, fontSize: "0.72rem" }}>
-                      {new Date(ev.createdAt).toLocaleTimeString()}
-                    </span>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-
-          {run.error && (
-            <div style={{ marginTop: "1rem", background: "#fef2f2", border: "1px solid #fecaca", borderRadius: 8, padding: "1rem" }}>
-              <div style={{ fontWeight: 600, fontSize: "0.875rem", color: "#b91c1c", marginBottom: "0.25rem" }}>Error</div>
-              <pre style={{ margin: 0, fontSize: "0.8rem", color: "#374151", overflow: "auto", whiteSpace: "pre-wrap" }}>
-                {run.error}
-              </pre>
-            </div>
-          )}
+          <RunLivePanel
+            companyId={companyId}
+            runId={run.id}
+            initialEvents={run.events.map((ev) => ({
+              id: ev.id,
+              seq: ev.seq,
+              type: ev.type,
+              payload: ev.payload,
+              createdAt: ev.createdAt.toISOString(),
+            }))}
+            initialStatus={run.status}
+          />
         </div>
 
         {/* Sidebar metadata */}

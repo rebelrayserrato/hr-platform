@@ -198,3 +198,51 @@ export type ListAgentsQueryInput = z.infer<typeof listAgentsQuerySchema>;
 export type CreateIssueInput = z.infer<typeof createIssueSchema>;
 export type UpdateIssueInput = z.infer<typeof updateIssueSchema>;
 export type CreateCommentInput = z.infer<typeof createCommentSchema>;
+
+export const createGoalSchema = z.object({
+  title: z.string().trim().min(1).max(300),
+  description: z.string().max(4000).optional(),
+  type: z.string().max(100).optional(),
+  status: z.enum(["active", "completed", "paused", "archived"]).optional(),
+  parentGoalId: z.string().min(1).optional(),
+  projectId: z.string().min(1).optional(),
+  ownerAgentId: z.string().min(1).optional(),
+  targetValue: z.number().optional(),
+  currentValue: z.number().optional(),
+  unit: z.string().max(50).optional(),
+  dueAt: z.string().datetime().optional(),
+});
+export type CreateGoalInput = z.infer<typeof createGoalSchema>;
+
+export const createProjectSchema = z.object({
+  name: z.string().trim().min(1).max(200),
+  key: z.string().trim().min(1).max(20).optional(),
+  description: z.string().max(4000).optional(),
+  status: z.enum(["planning", "active", "paused", "done"]).optional(),
+  leadAgentId: z.string().min(1).optional(),
+  goalId: z.string().min(1).optional(),
+  budget: z.number().nonnegative().optional(),
+});
+export type CreateProjectInput = z.infer<typeof createProjectSchema>;
+
+export const createSkillSchema = z.object({
+  name: z.string().trim().min(1).max(200),
+  description: z.string().max(2000).optional(),
+  content: z.string().min(1).max(50000),
+  status: z.enum(["draft", "active", "archived"]).optional(),
+  source: z.string().max(200).optional(),
+  version: z.string().max(50).optional(),
+});
+export type CreateSkillInput = z.infer<typeof createSkillSchema>;
+
+export const createRoutineSchema = z.object({
+  name: z.string().trim().min(1).max(200),
+  description: z.string().max(4000).optional(),
+  ownerAgentId: z.string().min(1).optional(),
+  schedule: z.string().max(200).optional(),
+  timezone: z.string().max(100).optional(),
+  enabled: z.boolean().optional(),
+  projectId: z.string().min(1).optional(),
+  goalId: z.string().min(1).optional(),
+});
+export type CreateRoutineInput = z.infer<typeof createRoutineSchema>;

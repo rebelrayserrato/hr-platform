@@ -472,6 +472,11 @@ model AxCompany {
   costEvents     AxCostEvent[]
   approvals      AxApproval[]
   activityEvents AxActivityEvent[]
+  goals          AxGoal[]
+  projects       AxProject[]
+  routines       AxRoutine[]
+  skills         AxSkill[]
+  artifacts      AxArtifact[]
 
   @@map("ax_companies")
 }
@@ -695,4 +700,112 @@ model AxActivityEvent {
   @@index([companyId])
   @@index([companyId, objectType, objectId])
   @@map("ax_activity_events")
+}
+
+/// A goal connecting mission → project → agent → task.
+model AxGoal {
+  id           String    @id @default(cuid())
+  companyId    String
+  parentGoalId String?
+  ownerAgentId String?
+  title        String
+  description  String?
+  status       String    @default("active")
+  targetValue  Float?
+  currentValue Float?
+  unit         String?
+  dueAt        DateTime?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  company  AxCompany @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  parent   AxGoal?   @relation("GoalChildren", fields: [parentGoalId], references: [id])
+  children AxGoal[]  @relation("GoalChildren")
+
+  @@index([companyId])
+  @@index([companyId, status])
+  @@map("ax_goals")
+}
+
+/// A project grouping tasks and goals.
+model AxProject {
+  id           String    @id @default(cuid())
+  companyId    String
+  name         String
+  key          String?
+  description  String?
+  status       String    @default("active")
+  leadAgentId  String?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+  archivedAt   DateTime?
+
+  company AxCompany @relation(fields: [companyId], references: [id], onDelete: Cascade)
+
+  @@index([companyId])
+  @@index([companyId, status])
+  @@map("ax_projects")
+}
+
+/// A scheduled routine that wakes an agent or creates recurring tasks.
+model AxRoutine {
+  id           String    @id @default(cuid())
+  companyId    String
+  name         String
+  description  String?
+  ownerAgentId String?
+  schedule     String?
+  timezone     String    @default("UTC")
+  enabled      Boolean   @default(true)
+  template     Json?
+  lastRunAt    DateTime?
+  nextRunAt    DateTime?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  company AxCompany @relation(fields: [companyId], references: [id], onDelete: Cascade)
+
+  @@index([companyId])
+  @@map("ax_routines")
+}
+
+/// A reusable skill / instruction set that can be assigned to agents.
+model AxSkill {
+  id          String   @id @default(cuid())
+  companyId   String
+  name        String
+  description String?
+  version     String   @default("1.0.0")
+  content     String
+  status      String   @default("draft")
+  source      String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  company AxCompany @relation(fields: [companyId], references: [id], onDelete: Cascade)
+
+  @@index([companyId])
+  @@map("ax_skills")
+}
+
+/// An artifact produced by an agent run.
+model AxArtifact {
+  id              String   @id @default(cuid())
+  companyId       String
+  agentId         String?
+  runId           String?
+  issueId         String?
+  name            String
+  type            String   @default("document")
+  mimeType        String?
+  storageLocation String?
+  size            Int?
+  metadata        Json?
+  createdAt       DateTime @default(now())
+
+  company AxCompany @relation(fields: [companyId], references: [id], onDelete: Cascade)
+
+  @@index([companyId])
+  @@index([companyId, agentId])
+  @@map("ax_artifacts")
 }

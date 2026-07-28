@@ -8,12 +8,19 @@ import { createRunEventSchema } from "@/lib/axarium/validation";
 
 type Ctx = { params: Promise<{ companyId: string; runId: string }> };
 
-export function GET(_req: Request, { params }: Ctx) {
+export function GET(req: Request, { params }: Ctx) {
   return runHandler(async () => {
     const { companyId, runId } = await params;
     const principal = await resolvePrincipal();
     await requireCompanyAccess(prisma, companyId, principal);
-    return { events: await listRunEvents(prisma, companyId, runId) };
+    const url = new URL(req.url);
+    const afterSeqRaw = url.searchParams.get("afterSeq");
+    const afterSeq = afterSeqRaw != null ? parseInt(afterSeqRaw, 10) : undefined;
+    const [events, run] = await Promise.all([
+      listRunEvents(prisma, companyId, runId, afterSeq),
+      prisma.axRun.findFirst({ where: { id: runId, companyId }, select: { status: true, error: true, finishedAt: true } }),
+    ]);
+    return { events, runStatus: run?.status ?? null, error: run?.error ?? null, finishedAt: run?.finishedAt ?? null };
   });
 }
 
