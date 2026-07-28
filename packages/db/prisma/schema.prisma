@@ -356,3 +356,456 @@ model AuditLog {
   @@index([policyVersionId])
   @@map("audit_logs")
 }
+
+// =============================================================================
+// AXARIUM (control plane) — RAYAAAA-327 / parent RAYAAAA-326
+//
+// A NEW module living inside this app. It models a multi-company agent control
+// plane (companies, memberships, agents, issues, comments, runs, costs,
+// approvals, activity) and is INTENTIONALLY SEPARATE from the HR site's
+// Organization tenancy above. Do not mix `organizationId` (HR tenancy) with
+// `companyId` (Axarium tenancy).
+//
+// Isolation model (see docs/adr/0005-axarium-module-and-company-scoping.md):
+//   - Every Ax* table carries `companyId`. Access is scoped at the APPLICATION
+//     layer by `apps/web/src/lib/axarium/authz.ts`, which (a) checks the caller has an
+//     AxMembership for the company in the path, and (b) rejects any referenced
+//     entity (manager/parent/assignee/…) that belongs to another company
+//     (parent spec rule 9). All persistence reads/writes filter by `companyId`.
+//   - `userId` on AxMembership is a logical reference to `users.id`; we do NOT
+//     add a Prisma relation so the live HR `User` model is left untouched.
+// Tables prefixed `Ax` and mapped to `ax_*` to avoid clashing with HR tables.
+// =============================================================================
+
+/// Role of a human user within an Axarium company.
+enum AxMembershipRole {
+  instance_admin
+  board
+  member
+  viewer
+}
+
+/// Lifecycle of an Axarium company.
+enum AxCompanyStatus {
+  active
+  archived
+}
+
+/// Lifecycle of an Axarium agent.
+enum AxAgentStatus {
+  draft
+  active
+  idle
+  paused
+  budget_paused
+  error
+  terminated
+}
+
+/// Issue workflow status (mirrors the Paperclip issue lifecycle).
+enum AxIssueStatus {
+  backlog
+  todo
+  in_progress
+  in_review
+  done
+  blocked
+  cancelled
+}
+
+/// Issue priority.
+enum AxIssuePriority {
+  critical
+  high
+  medium
+  low
+}
+
+/// Who or what created/authored an entity. Used across issues, comments,
+/// approvals, activity — a first-class type so authorship is auditable.
+enum AxActorType {
+  user
+  agent
+  system
+}
+
+/// Run lifecycle (stub for later waves; schema stabilised now).
+enum AxRunStatus {
+  queued
+  running
+  succeeded
+  failed
+  cancelled
+}
+
+/// Approval lifecycle (stub for later waves; schema stabilised now).
+enum AxApprovalStatus {
+  pending
+  approved
+  rejected
+  cancelled
+}
+
+/// An Axarium company: the top-level isolation boundary of the control plane.
+model AxCompany {
+  id          String          @id @default(cuid())
+  name        String
+  /// Uppercase prefix used to mint issue identifiers, e.g. `AXR` -> `AXR-1042`.
+  issuePrefix String          @unique
+  description String?
+  mission     String?
+  status      AxCompanyStatus @default(active)
+  /// Free-form icon/branding config (color, glyph, etc.).
+  iconConfig  Json?
+  /// Monotonic counter backing per-company issue identifier generation. Bumped
+  /// transactionally when an issue is created so identifiers never collide.
+  issueSeq    Int             @default(0)
+  createdAt   DateTime        @default(now())
+  updatedAt   DateTime        @updatedAt
+
+  memberships    AxMembership[]
+  agents         AxAgent[]
+  issues         AxIssue[]
+  comments       AxComment[]
+  runs           AxRun[]
+  runEvents      AxRunEvent[]
+  costEvents     AxCostEvent[]
+  approvals      AxApproval[]
+  activityEvents AxActivityEvent[]
+  goals          AxGoal[]
+  projects       AxProject[]
+  routines       AxRoutine[]
+  skills         AxSkill[]
+  artifacts      AxArtifact[]
+
+  @@map("ax_companies")
+}
+
+/// Binds a human `users.id` to an AxCompany with a role. `userId` is a logical
+/// reference (no FK) so the live HR `User` model is untouched.
+model AxMembership {
+  id        String           @id @default(cuid())
+  companyId String
+  userId    String
+  role      AxMembershipRole @default(member)
+  createdAt DateTime         @default(now())
+
+  company AxCompany @relation(fields: [companyId], references: [id], onDelete: Cascade)
+
+  @@unique([companyId, userId])
+  @@index([userId])
+  @@map("ax_memberships")
+}
+
+/// An agent belonging to a company, optionally reporting to a manager agent in
+/// the SAME company (cycle-free — enforced in the API, spec rule 7).
+model AxAgent {
+  id                String        @id @default(cuid())
+  companyId         String
+  name              String
+  slug              String
+  title             String?
+  description       String?
+  responsibilities  String?
+  status            AxAgentStatus @default(draft)
+  managerAgentId    String?
+  adapterType       String
+  adapterConfig     Json?
+  monthlyBudget     Decimal?      @db.Decimal(12, 2)
+  currency          String        @default("USD")
+  heartbeatEnabled  Boolean       @default(false)
+  heartbeatSchedule String?
+  concurrencyLimit  Int           @default(1)
+  lastHeartbeatAt   DateTime?
+  lastActiveAt      DateTime?
+  createdAt         DateTime      @default(now())
+  updatedAt         DateTime      @updatedAt
+  terminatedAt      DateTime?
+
+  company        AxCompany @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  manager        AxAgent?  @relation("AxAgentManager", fields: [managerAgentId], references: [id])
+  reports        AxAgent[] @relation("AxAgentManager")
+  assignedIssues AxIssue[] @relation("AxIssueAssignee")
+
+  @@unique([companyId, slug])
+  @@index([companyId])
+  @@index([managerAgentId])
+  @@map("ax_agents")
+}
+
+/// A unit of work within a company. `projectId`/`goalId` are logical references
+/// (tables arrive in later waves); parent/assignee are enforced same-company.
+model AxIssue {
+  id             String          @id @default(cuid())
+  companyId      String
+  /// Company-scoped human identifier, e.g. `AXR-1042`. Unique within a company.
+  identifier     String
+  title          String
+  description    String?
+  status         AxIssueStatus   @default(todo)
+  priority       AxIssuePriority @default(medium)
+  assigneeAgentId String?
+  creatorType    AxActorType
+  creatorId      String?
+  projectId      String?
+  goalId         String?
+  parentIssueId  String?
+  dueAt          DateTime?
+  startedAt      DateTime?
+  completedAt    DateTime?
+  createdAt      DateTime        @default(now())
+  updatedAt      DateTime        @updatedAt
+
+  company  AxCompany   @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  assignee AxAgent?    @relation("AxIssueAssignee", fields: [assigneeAgentId], references: [id])
+  parent   AxIssue?    @relation("AxIssueParent", fields: [parentIssueId], references: [id])
+  children AxIssue[]   @relation("AxIssueParent")
+  comments AxComment[]
+
+  @@unique([companyId, identifier])
+  @@index([companyId])
+  @@index([companyId, status])
+  @@index([assigneeAgentId])
+  @@index([parentIssueId])
+  @@map("ax_issues")
+}
+
+/// A comment on an issue. `companyId` is denormalised for scoped queries.
+model AxComment {
+  id         String      @id @default(cuid())
+  issueId    String
+  companyId  String
+  authorType AxActorType
+  authorId   String?
+  body       String
+  createdAt  DateTime    @default(now())
+  editedAt   DateTime?
+
+  company AxCompany @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  issue   AxIssue   @relation(fields: [issueId], references: [id], onDelete: Cascade)
+
+  @@index([issueId])
+  @@index([companyId])
+  @@map("ax_comments")
+}
+
+// --- Stub tables (schema now, endpoints in later waves; see parent §8/§13/§14/§15) ---
+
+/// A single execution of an agent (heartbeat/task run). Stub for later waves.
+model AxRun {
+  id         String      @id @default(cuid())
+  companyId  String
+  agentId    String?
+  issueId    String?
+  status      AxRunStatus @default(queued)
+  trigger     String?
+  triggerType String?
+  triggerId   String?
+  sessionId   String?
+  startedAt   DateTime?
+  finishedAt  DateTime?
+  input       Json?
+  output      Json?
+  usage       Json?
+  cost        Decimal?    @db.Decimal(12, 4)
+  error       String?
+  meta        Json?
+  createdAt   DateTime    @default(now())
+  updatedAt  DateTime    @updatedAt
+
+  company AxCompany    @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  events  AxRunEvent[]
+
+  @@index([companyId])
+  @@index([companyId, agentId])
+  @@map("ax_runs")
+}
+
+/// An ordered event emitted during a run (log/tool-call/output). Stub.
+model AxRunEvent {
+  id        String   @id @default(cuid())
+  runId     String
+  companyId String
+  seq       Int      @default(0)
+  type      String
+  payload   Json?
+  createdAt DateTime @default(now())
+
+  company AxCompany @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  run     AxRun     @relation(fields: [runId], references: [id], onDelete: Cascade)
+
+  @@index([runId, seq])
+  @@index([companyId])
+  @@map("ax_run_events")
+}
+
+/// A recorded cost/usage event, for budgets and cost dashboards. Stub.
+model AxCostEvent {
+  id        String   @id @default(cuid())
+  companyId String
+  agentId   String?
+  runId     String?
+  amount    Decimal  @db.Decimal(12, 4)
+  currency  String   @default("USD")
+  kind      String?
+  quantity  Decimal? @db.Decimal(16, 4)
+  meta      Json?
+  createdAt DateTime @default(now())
+
+  company AxCompany @relation(fields: [companyId], references: [id], onDelete: Cascade)
+
+  @@index([companyId])
+  @@index([companyId, agentId])
+  @@map("ax_cost_events")
+}
+
+/// A governed action awaiting board/user approval. Stub.
+model AxApproval {
+  id              String           @id @default(cuid())
+  companyId       String
+  status          AxApprovalStatus @default(pending)
+  type            String
+  requestedByType AxActorType
+  requestedById   String?
+  title           String
+  summary         String?
+  payload         Json?
+  decidedByType   AxActorType?
+  decidedById     String?
+  decidedAt       DateTime?
+  createdAt       DateTime         @default(now())
+  updatedAt       DateTime         @updatedAt
+
+  company AxCompany @relation(fields: [companyId], references: [id], onDelete: Cascade)
+
+  @@index([companyId])
+  @@index([companyId, status])
+  @@map("ax_approvals")
+}
+
+/// An append-only activity/audit event for the company. Stub.
+model AxActivityEvent {
+  id         String      @id @default(cuid())
+  companyId  String
+  actorType  AxActorType
+  actorId    String?
+  verb       String
+  objectType String?
+  objectId   String?
+  metadata   Json?
+  createdAt  DateTime    @default(now())
+
+  company AxCompany @relation(fields: [companyId], references: [id], onDelete: Cascade)
+
+  @@index([companyId])
+  @@index([companyId, objectType, objectId])
+  @@map("ax_activity_events")
+}
+
+/// A goal connecting mission → project → agent → task.
+model AxGoal {
+  id           String    @id @default(cuid())
+  companyId    String
+  parentGoalId String?
+  ownerAgentId String?
+  title        String
+  description  String?
+  status       String    @default("active")
+  targetValue  Float?
+  currentValue Float?
+  unit         String?
+  dueAt        DateTime?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  company  AxCompany @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  parent   AxGoal?   @relation("GoalChildren", fields: [parentGoalId], references: [id])
+  children AxGoal[]  @relation("GoalChildren")
+
+  @@index([companyId])
+  @@index([companyId, status])
+  @@map("ax_goals")
+}
+
+/// A project grouping tasks and goals.
+model AxProject {
+  id           String    @id @default(cuid())
+  companyId    String
+  name         String
+  key          String?
+  description  String?
+  status       String    @default("active")
+  leadAgentId  String?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+  archivedAt   DateTime?
+
+  company AxCompany @relation(fields: [companyId], references: [id], onDelete: Cascade)
+
+  @@index([companyId])
+  @@index([companyId, status])
+  @@map("ax_projects")
+}
+
+/// A scheduled routine that wakes an agent or creates recurring tasks.
+model AxRoutine {
+  id           String    @id @default(cuid())
+  companyId    String
+  name         String
+  description  String?
+  ownerAgentId String?
+  schedule     String?
+  timezone     String    @default("UTC")
+  enabled      Boolean   @default(true)
+  template     Json?
+  lastRunAt    DateTime?
+  nextRunAt    DateTime?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  company AxCompany @relation(fields: [companyId], references: [id], onDelete: Cascade)
+
+  @@index([companyId])
+  @@map("ax_routines")
+}
+
+/// A reusable skill / instruction set that can be assigned to agents.
+model AxSkill {
+  id          String   @id @default(cuid())
+  companyId   String
+  name        String
+  description String?
+  version     String   @default("1.0.0")
+  content     String
+  status      String   @default("draft")
+  source      String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  company AxCompany @relation(fields: [companyId], references: [id], onDelete: Cascade)
+
+  @@index([companyId])
+  @@map("ax_skills")
+}
+
+/// An artifact produced by an agent run.
+model AxArtifact {
+  id              String   @id @default(cuid())
+  companyId       String
+  agentId         String?
+  runId           String?
+  issueId         String?
+  name            String
+  type            String   @default("document")
+  mimeType        String?
+  storageLocation String?
+  size            Int?
+  metadata        Json?
+  createdAt       DateTime @default(now())
+
+  company AxCompany @relation(fields: [companyId], references: [id], onDelete: Cascade)
+
+  @@index([companyId])
+  @@index([companyId, agentId])
+  @@map("ax_artifacts")
+}
