@@ -553,6 +553,11 @@ model AxIssue {
   dueAt          DateTime?
   startedAt      DateTime?
   completedAt    DateTime?
+  /// Cooperative task lock: the agent currently checked out to work this task.
+  /// A plain id (no FK) validated at the application layer against the same
+  /// company, matching how creatorId/authorId are stored.
+  checkedOutByAgentId String?
+  checkedOutAt   DateTime?
   createdAt      DateTime        @default(now())
   updatedAt      DateTime        @updatedAt
 
@@ -567,6 +572,7 @@ model AxIssue {
   @@index([companyId, status])
   @@index([assigneeAgentId])
   @@index([parentIssueId])
+  @@index([checkedOutByAgentId])
   @@map("ax_issues")
 }
 
