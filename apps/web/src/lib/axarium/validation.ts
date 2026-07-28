@@ -146,6 +146,21 @@ export const createCommentSchema = z.object({
   body: z.string().trim().min(1).max(20000),
 });
 
+export const updateCommentSchema = z.object({
+  body: z.string().trim().min(1).max(20000),
+});
+
+// Checkout/checkin: `agentId` identifies the agent taking (or releasing) the
+// cooperative lock. On checkin it is optional — an omitted agentId means a
+// board operator is force-releasing the lock.
+export const checkoutSchema = z.object({
+  agentId: z.string().min(1),
+});
+
+export const checkinSchema = z.object({
+  agentId: z.string().min(1).optional(),
+});
+
 export const createRunSchema = z.object({
   agentId: z.string().min(1).optional(),
   issueId: z.string().min(1).optional(),
@@ -246,3 +261,6 @@ export const createRoutineSchema = z.object({
   goalId: z.string().min(1).optional(),
 });
 export type CreateRoutineInput = z.infer<typeof createRoutineSchema>;
+export type UpdateCommentInput = z.infer<typeof updateCommentSchema>;
+export type CheckoutInput = z.infer<typeof checkoutSchema>;
+export type CheckinInput = z.infer<typeof checkinSchema>;
