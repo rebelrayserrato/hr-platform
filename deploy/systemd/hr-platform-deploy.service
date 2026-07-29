@@ -1,0 +1,18 @@
+# hr-platform pull-based production deploy (RAYAAAA-345).
+# Oneshot service driven by hr-platform-deploy.timer. Fetches origin/main and,
+# only if the tip changed, applies migrations + rebuilds the app. See
+# docs/DEPLOY.md.
+[Unit]
+Description=hr-platform pull-based production deploy (fetch origin/main, migrate + rebuild if changed)
+Documentation=https://github.com/rebelrayserrato/hr-platform/blob/main/docs/DEPLOY.md
+Wants=network-online.target
+After=network-online.target docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/hr-platform-deploy
+# A cold rebuild (npm ci + next build + image export) can take ~10 min on this
+# box; give it head room but never hang forever.
+TimeoutStartSec=1800
+Nice=10

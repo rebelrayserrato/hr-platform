@@ -1,0 +1,17 @@
+# Poll origin/main and deploy hr-platform when it changes (RAYAAAA-345).
+# OnUnitActiveSec measures from when the oneshot service LAST FINISHED, so a slow
+# ~10 min build cannot overlap the next tick (flock in the script is the second
+# line of defence). Persistent=false: a powered-off window does not stack
+# catch-up runs — the next scheduled tick reconciles to origin/main anyway.
+[Unit]
+Description=Poll origin/main and deploy hr-platform when it changes
+
+[Timer]
+OnBootSec=90s
+OnUnitActiveSec=2min
+AccuracySec=15s
+Persistent=false
+Unit=hr-platform-deploy.service
+
+[Install]
+WantedBy=timers.target

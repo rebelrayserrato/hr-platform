@@ -1,5 +1,13 @@
 name: Deploy
 
+# FALLBACK deploy path. The PRIMARY main->prod deploy is pull-based and runs on
+# the VPS itself (systemd timer -> deploy/pull-deploy.sh); see docs/DEPLOY.md.
+# This push-SSH job cannot reach the box from GitHub-hosted runners (IPv6-primary
+# box, runners time out with `dial tcp i/o timeout`), so it is kept only as a
+# best-effort fallback for when reachability is restored or a self-hosted runner
+# is used. It is safe to run alongside the on-box timer (both are concurrency-
+# guarded and converge to origin/main).
+#
 # Deploys to the Hostinger VPS (ADR-0004) only after the CI workflow succeeds
 # on main. The app + Postgres run via docker-compose.prod.yml on the server;
 # this job just pulls the new commit, applies migrations, and rebuilds.
