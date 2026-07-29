@@ -1,5 +1,7 @@
 "use client";
 import React, { useState, useEffect } from "react";
+
+import { apiPath } from "@/lib/basePath";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 
@@ -24,7 +26,7 @@ export default function NewSkillPage({ params }: { params: Promise<{ companyId: 
     setError(null);
     setSaving(true);
     try {
-      const res = await fetch(`/api/axarium/companies/${companyId}/skills`, {
+      const res = await fetch(apiPath(`/api/axarium/companies/${companyId}/skills`), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({

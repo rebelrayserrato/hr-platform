@@ -1,6 +1,8 @@
 "use client";
 // Company settings — edit general info and mission.
 import React, { useState, useEffect } from "react";
+
+import { apiPath } from "@/lib/basePath";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 
@@ -31,7 +33,7 @@ export default function SettingsPage({
   useEffect(() => {
     params.then((p) => {
       setCompanyId(p.companyId);
-      fetch(`/api/axarium/companies/${p.companyId}`)
+      fetch(apiPath(`/api/axarium/companies/${p.companyId}`))
         .then((r) => r.json())
         .then((d: Company & { error?: unknown }) => {
           if (d.id) {
@@ -52,7 +54,7 @@ export default function SettingsPage({
     setSaving(true);
     setSaved(false);
     try {
-      const res = await fetch(`/api/axarium/companies/${companyId}`, {
+      const res = await fetch(apiPath(`/api/axarium/companies/${companyId}`), {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({

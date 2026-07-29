@@ -46,12 +46,21 @@ services:
     build:
       context: .
       target: runner
+      args:
+        # Baked into the Next build (basePath). Empty => serves at `/`.
+        # Set BASE_PATH=/admin/axarium in prod .env for the gateway mount.
+        BASE_PATH: ${BASE_PATH:-}
     restart: unless-stopped
     environment:
       NODE_ENV: production
       DATABASE_URL: ${DATABASE_URL}
       AUTH_SECRET: ${AUTH_SECRET}
       AUTH_URL: ${AUTH_URL}
+      # Owner-gated gateway (RAYAAAA-346): when both are set, a request bearing a
+      # valid X-Axarium-Gateway secret is treated as this owner, skipping login.
+      # Leave unset to disable gateway mode entirely (fail-closed).
+      AXARIUM_GATEWAY_TOKEN: ${AXARIUM_GATEWAY_TOKEN:-}
+      AXARIUM_OWNER_EMAIL: ${AXARIUM_OWNER_EMAIL:-}
     expose:
       - "3000"
     depends_on:

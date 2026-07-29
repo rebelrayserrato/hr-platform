@@ -19,6 +19,11 @@ RUN npm ci
 # --- builder: generate Prisma client + build the Next.js standalone bundle ---
 FROM base AS builder
 ENV NEXT_TELEMETRY_DISABLED=1
+# Mount path behind the reverse proxy (RAYAAAA-346). Next.js bakes `basePath`
+# and `NEXT_PUBLIC_BASE_PATH` into the build, so this MUST be set at build time,
+# not just at runtime. Empty by default => app serves at `/` (local/standalone).
+ARG BASE_PATH=""
+ENV BASE_PATH=$BASE_PATH
 COPY --from=deps /app/node_modules ./node_modules
 COPY . .
 RUN npm run db:generate

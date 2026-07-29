@@ -2,6 +2,8 @@
 "use client";
 
 import React, { useState } from "react";
+
+import { apiPath } from "@/lib/basePath";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 
@@ -18,7 +20,7 @@ export default function NewCompanyPage() {
     setError(null);
     setSaving(true);
     try {
-      const res = await fetch("/api/axarium/companies", {
+      const res = await fetch(apiPath("/api/axarium/companies"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ name: name.trim(), issuePrefix: prefix.toUpperCase().trim(), mission: mission.trim() || undefined }),
