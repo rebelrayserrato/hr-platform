@@ -102,13 +102,71 @@ pushes.
 
 ## Deploy flow (automatic)
 
+Production deploys are **pull-based** (primary) with the push-SSH workflow kept
+as a best-effort fallback.
+
+### Primary: pull-based deploy on the box (RAYAAAA-345)
+
+GitHub-hosted runners cannot open an inbound connection to this VPS — the box is
+IPv6-primary and runners time out (`dial tcp *** i/o timeout`), so the push-SSH
+`deploy.yml` cannot be the critical path. The box, however, CAN reach GitHub. So
+the deploy is driven **from the server**: a systemd timer polls `origin/main`
+and rebuilds only when the tip changes.
+
+Moving parts (all versioned under [`deploy/`](../deploy)):
+
+- [`deploy/pull-deploy.sh`](../deploy/pull-deploy.sh) — fetches `origin/main`;
+  if the tip is unchanged it is a cheap no-op, otherwise it `git reset --hard`s,
+  runs `migrate`, then `up -d --build db app`. `flock` makes it concurrency-safe
+  (no overlapping deploys); it only touches the `hr-platform` compose project.
+- [`deploy/systemd/hr-platform-deploy.service`](../deploy/systemd/hr-platform-deploy.service)
+  — oneshot unit that runs the script.
+- [`deploy/systemd/hr-platform-deploy.timer`](../deploy/systemd/hr-platform-deploy.timer)
+  — fires ~90s after boot, then 2 min after each run finishes (so a slow ~10 min
+  build cannot overlap the next tick).
+- [`deploy/install-pull-deploy.sh`](../deploy/install-pull-deploy.sh) — idempotent
+  installer.
+
+Flow: merge to `main` → within ~2 min the box's timer fires → script fetches,
+sees the new tip → `migrate` + rebuild → app live. No manual SSH, no dependence
+on runners reaching the box.
+
+Install / refresh on the VPS (run once; re-run after changing any unit):
+
+```bash
+sudo /opt/hr-platform/deploy/install-pull-deploy.sh
+```
+
+Operate:
+
+```bash
+systemctl list-timers hr-platform-deploy.timer     # when it next fires
+systemctl start hr-platform-deploy.service          # deploy now (respects change-detection)
+sudo /usr/local/bin/hr-platform-deploy --force      # force a rebuild at current origin/main
+journalctl -u hr-platform-deploy.service -n 100     # recent runs
+tail -f /opt/hr-platform/deploy.log                 # rolling deploy log (rotated at 5 MiB)
+```
+
+Notes:
+
+- The stable script runs from `/usr/local/bin/hr-platform-deploy` (outside the
+  git work tree) so `git reset --hard` cannot rewrite it mid-run. Editing the
+  script in the repo requires re-running the installer to take effect.
+- The fetch uses the SSH **deploy identity already on the box** (`git@github.com:…`
+  remote). No credential is committed to the repo or added to any workflow.
+
+### Fallback: push-SSH workflow
+
 1. Merge to `main`.
 2. **CI** runs lint + typecheck + build.
-3. On CI success, **Deploy** SSHes to the VPS, `git reset --hard origin/main`,
-   runs `prisma migrate deploy`, then `docker compose ... up -d --build`.
+3. On CI success, **Deploy** ([`deploy.yml`](../.github/workflows/deploy.yml))
+   attempts to SSH to the VPS and run the same pipeline. This currently fails
+   from GitHub's runners (see above) and is retained only as a fallback for when
+   network reachability is restored or the workflow is run from a self-hosted
+   runner.
 
-Migrations run before the new app image goes live; the one-off `migrate` service
-uses the build stage that still carries the Prisma CLI + schema.
+Migrations run before the new app image goes live in both paths; the one-off
+`migrate` service uses the build stage that still carries the Prisma CLI + schema.
 
 ## Manual operations
 
