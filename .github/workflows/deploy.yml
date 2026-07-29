@@ -29,9 +29,35 @@ jobs:
           port: ${{ secrets.VPS_PORT }}
           script: |
             set -euo pipefail
-            cd "${{ secrets.VPS_APP_DIR }}"
+
+            APP_DIR="${{ secrets.VPS_APP_DIR }}"
+            REPO_URL="git@github.com:rebelrayserrato/hr-platform.git"
+
+            # Self-bootstrap: a fresh/empty server has no clone here, so a bare
+            # `cd $APP_DIR` used to fail with "No such file or directory". Ensure
+            # the dir exists and is a git work tree before syncing. The clone uses
+            # the SSH deploy identity already on the box — no credential is added
+            # to this workflow. In steady state (existing clone) this is a no-op.
+            mkdir -p "$APP_DIR"
+            if ! git -C "$APP_DIR" rev-parse --git-dir >/dev/null 2>&1; then
+              echo "app dir is not a git work tree; bootstrapping clone into $APP_DIR"
+              git init -q "$APP_DIR"
+              git -C "$APP_DIR" remote add origin "$REPO_URL"
+            fi
+
+            cd "$APP_DIR"
             git fetch --all --prune
             git reset --hard origin/main
+
+            # Guard prod secrets: docker compose reads config from ./.env, which is
+            # untracked and provisioned by hand on the server (CI does not manage
+            # secrets). Fail fast with a greppable message rather than starting the
+            # stack half-configured.
+            if [ ! -f .env ]; then
+              echo "prod .env missing on server - provision it; CI does not manage secrets" >&2
+              exit 1
+            fi
+
             # Apply DB migrations (one-off), then rebuild + restart the stack.
             docker compose -f docker-compose.prod.yml -f docker-compose.traefik.yml --profile tools run --rm migrate
             docker compose -f docker-compose.prod.yml -f docker-compose.traefik.yml up -d --build db app
