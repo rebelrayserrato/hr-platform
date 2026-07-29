@@ -2,6 +2,8 @@
 // Polls the run events API while a run is active and appends new events live.
 import React, { useCallback, useEffect, useRef, useState } from "react";
 
+import { apiPath } from "@/lib/basePath";
+
 interface RunEvent {
   id: string;
   seq: number;
@@ -46,7 +48,7 @@ export default function RunLivePanel({
   const poll = useCallback(async () => {
     try {
       const res = await fetch(
-        `/api/axarium/companies/${companyId}/runs/${runId}/events?afterSeq=${lastSeqRef.current}`,
+        apiPath(`/api/axarium/companies/${companyId}/runs/${runId}/events?afterSeq=${lastSeqRef.current}`),
       );
       if (!res.ok) return;
       const data = await res.json() as {

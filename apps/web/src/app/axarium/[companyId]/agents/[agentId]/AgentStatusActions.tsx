@@ -4,6 +4,8 @@
 // agent status (the service enforces valid transitions) then refreshes the
 // server component so the new status renders.
 import React, { useState } from "react";
+
+import { apiPath } from "@/lib/basePath";
 import { useRouter } from "next/navigation";
 
 export function AgentStatusActions({
@@ -29,7 +31,7 @@ export function AgentStatusActions({
     setBusy(true);
     setError(null);
     try {
-      const res = await fetch(`/api/axarium/companies/${companyId}/agents/${agentId}`, {
+      const res = await fetch(apiPath(`/api/axarium/companies/${companyId}/agents/${agentId}`), {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ status: next }),

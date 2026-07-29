@@ -1,5 +1,7 @@
 "use client";
 import React, { useState, useEffect } from "react";
+
+import { apiPath } from "@/lib/basePath";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 
@@ -20,7 +22,7 @@ export default function NewProjectPage({ params }: { params: Promise<{ companyId
   useEffect(() => {
     params.then(p => {
       setCompanyId(p.companyId);
-      fetch(`/api/axarium/companies/${p.companyId}/agents`)
+      fetch(apiPath(`/api/axarium/companies/${p.companyId}/agents`))
         .then(r => r.json())
         .then((d: { agents?: Agent[] }) => setAgents(d.agents ?? []))
         .catch(() => {});
@@ -38,7 +40,7 @@ export default function NewProjectPage({ params }: { params: Promise<{ companyId
     setError(null);
     setSaving(true);
     try {
-      const res = await fetch(`/api/axarium/companies/${companyId}/projects`, {
+      const res = await fetch(apiPath(`/api/axarium/companies/${companyId}/projects`), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({

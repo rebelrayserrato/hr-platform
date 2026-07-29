@@ -1,6 +1,8 @@
 "use client";
 // Approve or reject a governed action.
 import React, { useState, useEffect } from "react";
+
+import { apiPath } from "@/lib/basePath";
 import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 
@@ -32,7 +34,7 @@ export default function DecideApprovalPage({
     setError(null);
     try {
       const res = await fetch(
-        `/api/axarium/companies/${companyId}/approvals/${approvalId}`,
+        apiPath(`/api/axarium/companies/${companyId}/approvals/${approvalId}`),
         {
           method: "PATCH",
           headers: { "Content-Type": "application/json" },

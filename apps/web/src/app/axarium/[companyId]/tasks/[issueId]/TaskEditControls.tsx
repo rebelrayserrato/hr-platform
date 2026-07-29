@@ -6,6 +6,8 @@
 // 422 (invalid status transition) or any error it reverts and shows an inline
 // message. Server data is re-fetched via router.refresh() on success.
 import React, { useState } from "react";
+
+import { apiPath } from "@/lib/basePath";
 import { useRouter } from "next/navigation";
 
 const STATUSES = [
@@ -49,7 +51,7 @@ async function patchIssue(
 ): Promise<{ ok: boolean; error?: string }> {
   try {
     const res = await fetch(
-      `/api/axarium/companies/${companyId}/issues/${issueId}`,
+      apiPath(`/api/axarium/companies/${companyId}/issues/${issueId}`),
       {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },

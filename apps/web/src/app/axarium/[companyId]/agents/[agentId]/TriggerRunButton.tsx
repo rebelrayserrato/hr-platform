@@ -1,6 +1,8 @@
 "use client";
 
 import React, { useState } from "react";
+
+import { apiPath } from "@/lib/basePath";
 import { useRouter } from "next/navigation";
 import { Play } from "lucide-react";
 
@@ -19,7 +21,7 @@ export function TriggerRunButton({
     setLoading(true);
     setError(null);
     try {
-      const res = await fetch(`/api/axarium/companies/${companyId}/runs`, {
+      const res = await fetch(apiPath(`/api/axarium/companies/${companyId}/runs`), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ agentId, trigger: "manual" }),
