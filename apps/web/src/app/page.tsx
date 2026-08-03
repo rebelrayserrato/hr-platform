@@ -1,9 +1,9 @@
 import { redirect } from "next/navigation";
 
-// The app is mounted at `/admin/axarium` behind the owner gateway (RAYAAAA-346),
-// where Axarium is the whole product. Send the root straight to the Axarium
-// entry point so the owner lands on their companies rather than a bare shell.
-// `redirect` is basePath-aware, so this resolves under `/admin/axarium`.
+// The app is served behind the owner gateway (RAYAAAA-346). Send the root to the
+// HR dashboard entry point; `redirect` is basePath-aware, so it resolves under
+// the configured base path. Unauthenticated callers are bounced to /signin by
+// middleware.
 export default function HomePage() {
-  redirect("/axarium");
+  redirect("/dashboard");
 }
